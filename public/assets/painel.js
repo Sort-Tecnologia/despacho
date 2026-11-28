@@ -681,6 +681,7 @@ async function telaRota(id) {
           el('div.linha', { style: 'gap:6px;margin-top:2px' },
             p.chegada_min != null ? el('span.etiqueta.marca', `Chegada prevista ${horaMin(p.chegada_min)}`) : null,
             p.horarios?.length ? el('span.etiqueta', `Recebe ${horariosTexto(p.horarios)}`) : null,
+            p.adiada ? el('span.etiqueta.alerta', 'Deixada para depois pelo entregador') : null,
             p.fora_do_horario ? el('span.etiqueta.erro', 'Chega com o local fechado') : null,
             p.espera_s >= 120 ? el('span.etiqueta.alerta', `Espera ${tempoTexto(p.espera_s)} até abrir`) : null,
             p.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : p.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null)),
@@ -768,6 +769,7 @@ function ligarAoVivo() {
   fonte.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.tipo === 'posicao') return E.aoPosicao?.(ev);
+    if (ev.tipo === 'adiada') return recado(`${ev.autor}: deixou ${ev.nome} para depois`);
     if (ev.tipo === 'desfecho' && ev.autor !== 'painel') recado(`${ev.autor}: ${DESFECHOS[ev.desfecho] ?? ev.desfecho}${ev.nome ? ` · ${ev.nome}` : ''}`);
     if (gavetaRaiz.children.length || !['inicio', 'rotas', 'resultados'].includes(E.aba)) return;
     clearTimeout(espera);

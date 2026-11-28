@@ -43,7 +43,7 @@ await chamar('/api/locais', 'POST', { nome: 'Sede', lat: -23.5617, lng: -46.6559
 // horário de recebimento: um local que fecha no almoço e outro que só recebe de manhã
 await chamar(`/api/locais/${locais.find((l) => l.nome === 'Edifício Central').id}`, 'PATCH', { horarios: [[480, 720], [840, 1080]] });
 await chamar(`/api/locais/${locais.find((l) => l.nome === 'Hospital do Norte').id}`, 'PATCH', { horarios: [[420, 540]] });
-for (const l of locais.filter((x) => ['Edifício Central', 'Clínica do Parque', 'Hospital do Norte'].includes(x.nome))) await chamar(`/api/locais/${l.id}/confirmar`, 'POST', { operacao_id: op.id });
+for (const l of locais.filter((x) => ['Edifício Central', 'Clínica do Parque', 'Hospital do Norte', 'Centro Médico Sul'].includes(x.nome))) await chamar(`/api/locais/${l.id}/confirmar`, 'POST', { operacao_id: op.id });
 const entregador = await chamar('/api/entregadores', 'POST', { nome: 'Rafael' });
 locais = await chamar(`/api/operacoes/${op.id}/locais`);
 // rota de hoje (no fuso da operação), com saída marcada para duas horas atrás: aparece como atrasada no painel
@@ -72,6 +72,7 @@ const pend = new Map(), erros = [];
 ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
+  if (m.method === 'Page.javascriptDialogOpening') cmd('Page.handleJavaScriptDialog', { accept: true }); // confirmações: aceita
   if (m.method === 'Runtime.exceptionThrown') erros.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') erros.push('console.error: ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
   // fora da conta: mapa que não carregou e a falha de rede que o próprio teste provoca no passo "sem sinal"
@@ -197,6 +198,15 @@ try {
   await ate("!document.body.textContent.includes('esperando sinal para enviar')", 'registros da parada enviados quando o sinal voltou');
   await ate("document.querySelector('details.feitas')", 'paradas concluídas recolhidas');
   await foto('26-entregador-proxima');
+
+  // ── deixar a parada da vez para depois: ela vai para o fim e a seguinte assume ──
+  const daVez = await js("document.querySelector('.parada.proxima h2').textContent");
+  await clicarExato('.parada.proxima button', 'Deixar para depois');
+  await ate(`document.querySelector('.parada.proxima h2').textContent !== ${JSON.stringify(daVez)}`, 'outra parada assumir a vez depois de adiar');
+  await ate("document.body.textContent.includes('Deixada para depois.')", 'marca de parada deixada para depois');
+  await js('window.scrollTo(0, 500)');
+  await foto('27-entregador-adiada');
+  await js('window.scrollTo(0, 0)');
   const emLote = (await chamar(`/api/operacoes/${op.id}/entregas?estado=entregue`)).filter((e) => e.recebido_por === 'Portaria, Sr. José');
   if (emLote.length !== 2) erros.push(`registro em lote: esperava 2 entregues à portaria, vieram ${emLote.length}`);
   else if (!(await chamar(`/api/entregas/${emLote[0].id}`)).eventos[0].detalhe.posicao) erros.push('o registro em lote não levou a posição do celular');

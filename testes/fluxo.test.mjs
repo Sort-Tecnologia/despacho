@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { URL_DONO, encerrarBanco } from '../src/banco.js';
 import { hashSenha } from '../src/seguranca.js';
-import { servidor } from '../src/servidor.js';
+import { servidor, reordenacoesEmCurso } from '../src/servidor.js';
 import { assinar } from '../src/aovivo.js';
 
 // Nos testes o serviço de ruas fica desligado: as rotas saem em linha reta, sem depender da internet.
@@ -438,4 +438,62 @@ test('acompanhamento do dia: rota na rua hoje mostra o atraso contra o plano; de
   await chamar(`/api/e/${codigo}/entregas/${vista.paradas[0].entregas[0].id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
   rotas = await lista();
   assert.deepEqual({ estado: rotas[hojeRota.id].estado, atraso: rotas[hojeRota.id].atraso_min, fora: rotas[hojeRota.id].fora_do_horario }, { estado: 'concluida', atraso: null, fora: 0 });
+});
+
+test('entregador sai do roteiro: deixa uma parada para depois e o que falta é reordenado de onde ele está', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Fora de ordem' } })).dados;
+  const nomes = ['Ponto A', 'Ponto B', 'Ponto C', 'Ponto D'];
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: ['nome;documento;local', ...nomes.map((n, i) => `Pessoa ${n};60${i}/PB;${n}`)].join('\n') } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const [a, b, c, d] = nomes.map((n) => locais.find((l) => l.nome === n));
+  // em linha para o leste da Base (-35.89): A é o mais perto, D o mais longe
+  for (const [l, lng] of [[a, -35.88], [b, -35.87], [c, -35.86], [d, -35.85]]) await chamar(`/api/locais/${l.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng } });
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-13', local_ids: [a.id, b.id, c.id, d.id], incluir_a_confirmar: true } })).dados;
+  const codigo = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+  const ordem = async () => (await chamar(`/api/e/${codigo}`)).dados.paradas.map((p) => p.nome.slice(-1) + (p.adiada ? '*' : '')).join('');
+  const entregaDe = async (nome) => (await chamar(`/api/e/${codigo}`)).dados.paradas.find((p) => p.nome === nome).entregas[0].id;
+  assert.equal(await ordem(), 'ABCD');
+
+  const contaId = (await dono.query('SELECT id FROM despacho.contas WHERE slug = $1', [contas.a])).rows[0].id;
+  const avisos = [];
+  const parar = assinar(contaId, (ev) => avisos.push(ev));
+
+  // chegou no A e estava fechado: deixa para depois. Ele vai para o fim e fica marcado; o resto segue na ordem
+  assert.equal((await chamar(`/api/e/${codigo}/paradas/${a.id}/adiar`, { metodo: 'POST' })).status, 200);
+  assert.equal(await ordem(), 'BCDA*');
+  assert.deepEqual(avisos.filter((x) => x.tipo === 'adiada').map((x) => x.nome), ['Ponto A']);
+  assert.equal((await chamar(`/api/e/${codigo}/paradas/999999/adiar`, { metodo: 'POST' })).status, 404);
+
+  // registro na parada da vez (B) não mexe na ordem
+  let r = (await chamar(`/api/e/${codigo}/entregas/${await entregaDe('Ponto B')}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } })).dados;
+  assert.equal(r.reordenando, false);
+  assert.equal(await ordem(), 'BCDA*');
+
+  // pula o C e faz o D: a resposta não espera pela reordenação, que roda em seguida. O D feito vai para junto do
+  // que já foi feito, e o que falta parte de onde ele está (no D): C, e por último o A, que tinha sido adiado
+  r = (await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [await entregaDe('Ponto D')], desfecho: 'entregue', recebido_por: 'Portaria' } })).dados;
+  assert.equal(r.reordenando, true);
+  await reordenacoesEmCurso();
+  assert.equal(await ordem(), 'BDCA*');
+  assert.ok(avisos.some((x) => x.tipo === 'rotas'), 'o painel é avisado da ordem nova');
+
+  // "Menor caminho" no painel, com a rota em andamento: o feito não sai do lugar e o adiado continua no fim
+  await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } });
+  assert.equal(await ordem(), 'BDCA*');
+
+  // a posição do entregador, quando é recente, manda mais que a última parada feita: ele está ao lado do A, mas o
+  // A segue por último porque foi deixado para depois; sem outra parada para fazer antes, não há o que adiar
+  await chamar(`/api/e/${codigo}/posicao`, { metodo: 'POST', corpo: { lat: -7.22, lng: -35.881, precisao: 10 } });
+  await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } });
+  assert.equal(await ordem(), 'BDCA*');
+  await chamar(`/api/e/${codigo}/entregas/${await entregaDe('Ponto C')}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
+  await reordenacoesEmCurso();
+  assert.equal((await chamar(`/api/e/${codigo}/paradas/${a.id}/adiar`, { metodo: 'POST' })).status, 409);
+  // a previsão da parada que sobrou continua existindo depois de tudo isso
+  const fim = (await chamar(`/api/e/${codigo}`)).dados;
+  assert.ok(fim.paradas.at(-1).previsao_s != null && fim.paradas.at(-1).adiada);
+  // parada concluída não pode ser adiada
+  assert.equal((await chamar(`/api/e/${codigo}/paradas/${b.id}/adiar`, { metodo: 'POST' })).status, 409);
+  parar();
 });

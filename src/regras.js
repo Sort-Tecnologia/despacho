@@ -350,10 +350,10 @@ export async function registrarDesfechoEmLote(q, rotaId, ids, d, autor) {
   exigir(d.desfecho in DESFECHOS, 'Desfecho inválido.');
   exigir(d.desfecho !== 'entregue' || String(d.recebido_por ?? '').trim(), 'Informe quem recebeu.');
   const abertas = await q(
-    `SELECT e.id, t.nome, l.nome AS local FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id LEFT JOIN locais l ON l.id = e.local_id
+    `SELECT e.id, e.local_id, t.nome, l.nome AS local FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id LEFT JOIN locais l ON l.id = e.local_id
       WHERE e.id = ANY($1::bigint[]) AND e.rota_id = $2 AND e.estado = 'em_rota' ORDER BY t.nome`, [lista, rotaId]);
   for (const e of abertas) await registrarDesfecho(q, e.id, d, autor);
-  return { registradas: abertas.map((e) => ({ id: e.id, nome: e.nome })), ignoradas: lista.length - abertas.length, local: abertas[0]?.local ?? null };
+  return { registradas: abertas.map((e) => ({ id: e.id, nome: e.nome })), ignoradas: lista.length - abertas.length, local: abertas[0]?.local ?? null, local_ids: [...new Set(abertas.map((e) => e.local_id))] };
 }
 
 // ── Rotas ───────────────────────────────────────────────────────────────────
@@ -439,6 +439,76 @@ async function ordenar(q, rotaId) {
   for (const [i, localId] of r.ordem.entries()) await q('UPDATE paradas SET ordem = $1 WHERE rota_id = $2 AND local_id = $3', [i + 1, rotaId, localId]);
   await atualizarTrajeto(q, rotaId);
   return r;
+}
+
+/**
+ * Refaz a ordem do que falta numa rota em andamento, a partir de onde o entregador está: a posição dele, se foi
+ * mandada nos últimos 5 minutos; senão a última parada que ele fez; senão a partida. As paradas já feitas vão
+ * para o começo, na ordem em que foram feitas (é assim que o tempo do trecho até a próxima fica certo). As que o
+ * entregador deixou para depois ficam no fim. Devolve true se a ordem mudou.
+ */
+export async function reordenarRestantes(q, rotaId) {
+  const rota = await q.um('SELECT estado, dia, saida_min, posicao_lat, posicao_lng, posicao_em FROM rotas WHERE id = $1', [rotaId]);
+  exigir(rota, 'Rota não encontrada.', 404);
+  const paradas = (await q(
+    `SELECT p.local_id AS id, p.ordem, p.adiada_em, l.lat, l.lng, l.horarios,
+            (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga,
+            (SELECT max(v.em) FROM eventos v WHERE v.rota_id = p.rota_id AND v.tipo = 'desfecho' AND (v.detalhe->>'local_id')::bigint = p.local_id) AS feita_em
+       FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId])).map((p) => ({ ...p, janelas: emSegundos(p.horarios) }));
+  const quando = (d) => (d ? new Date(d).getTime() : 0);
+  const feitas = paradas.filter((p) => !p.carga).sort((a, b) => quando(a.feita_em) - quando(b.feita_em) || a.ordem - b.ordem);
+  const abertas = paradas.filter((p) => p.carga > 0);
+  const recente = rota.posicao_lat != null && Date.now() - quando(rota.posicao_em) < 5 * 60_000;
+  let origem = recente ? { lat: rota.posicao_lat, lng: rota.posicao_lng } : feitas.filter((p) => p.lat != null).at(-1) ?? (await partidaAtual(q)) ?? null;
+  const horario = { saida: relogioDaRota(rota).segundos, servico: (p) => tempoNaParada(p.carga) };
+  const nova = feitas.map((p) => p.id);
+  // primeiro o que segue no roteiro; depois o que foi deixado para depois, a partir de onde o primeiro grupo termina
+  for (const grupo of [abertas.filter((p) => !p.adiada_em), abertas.filter((p) => p.adiada_em)]) {
+    if (!grupo.length) continue;
+    const r = otimizar(grupo, origem, await custos(grupo, origem), horario);
+    nova.push(...r.ordem);
+    origem = grupo.find((p) => p.id === r.ordem.filter((id) => !r.semPonto.includes(id)).at(-1)) ?? origem;
+  }
+  const mudou = nova.some((id, i) => paradas[i].id !== id);
+  if (mudou) {
+    // em duas passadas, para a ordem nova nunca repetir um número que ainda está em uso
+    await q('UPDATE paradas SET ordem = -ordem WHERE rota_id = $1', [rotaId]);
+    for (const [i, localId] of nova.entries()) await q('UPDATE paradas SET ordem = $1 WHERE rota_id = $2 AND local_id = $3', [i + 1, rotaId, localId]);
+    await atualizarTrajeto(q, rotaId);
+  }
+  return mudou;
+}
+
+/**
+ * O entregador terminou uma parada que não era a da vez? (Havia outra em aberto antes dela na ordem.) Aí o que
+ * falta precisa ser reordenado a partir de onde ele está. Com menos de duas paradas em aberto não há o que mudar.
+ */
+export async function furouAOrdem(q, rotaId, localIds) {
+  const paradas = await q(
+    `SELECT p.local_id, p.ordem, (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga
+       FROM paradas p WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId]);
+  const abertas = paradas.filter((p) => p.carga > 0);
+  if (abertas.length < 2) return false;
+  return localIds.some((id) => { const p = paradas.find((x) => x.local_id === id); return !!p && p.carga === 0 && abertas[0].ordem < p.ordem; });
+}
+
+/**
+ * O entregador deixa uma parada para depois (chegou e estava fechado; volta mais tarde na mesma rota). Ela vai
+ * para o fim e o resto é reordenado a partir de onde ele está.
+ */
+export async function adiarParada(q, rotaId, localId) {
+  const p = await q.um(
+    `SELECT l.nome, (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga
+       FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 AND p.local_id = $2`, [rotaId, localId]);
+  exigir(p, 'Parada não encontrada nesta rota.', 404);
+  exigir(p.carga > 0, 'Essa parada já foi concluída.', 409);
+  const outras = await q.um(
+    `SELECT count(*) AS n FROM paradas p WHERE p.rota_id = $1 AND p.local_id <> $2 AND p.adiada_em IS NULL
+        AND EXISTS (SELECT 1 FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota')`, [rotaId, localId]);
+  exigir(outras.n > 0, 'Não há outra parada para fazer antes desta.', 409);
+  await q('UPDATE paradas SET adiada_em = now() WHERE rota_id = $1 AND local_id = $2', [rotaId, localId]);
+  await reordenarRestantes(q, rotaId);
+  return { nome: p.nome };
 }
 
 const renumerar = (q, rotaId) => q('UPDATE paradas p SET ordem = x.n FROM (SELECT id, row_number() OVER (ORDER BY ordem, id) AS n FROM paradas WHERE rota_id = $1) x WHERE p.id = x.id', [rotaId]);
@@ -554,7 +624,7 @@ export async function detalheRota(q, rotaId) {
        FROM rotas r JOIN operacoes o ON o.id = r.operacao_id LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1`, [rotaId]);
   exigir(rota, 'Rota não encontrada.', 404);
   const paradas = await q(
-    `SELECT p.local_id, p.ordem, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.ponto_aproximado, l.horarios
+    `SELECT p.local_id, p.ordem, (p.adiada_em IS NOT NULL) AS adiada, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.ponto_aproximado, l.horarios
        FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId]);
   const entregas = await q(
     `SELECT e.id, e.local_id, e.estado, e.desfecho, e.complemento, e.quantidade, e.descricao, e.recebido_por, e.observacao, e.entregue_em,
@@ -571,6 +641,7 @@ export async function detalheRota(q, rotaId) {
   for (const p of paradas) {
     p.entregas = entregas.filter((e) => e.local_id === p.local_id);
     p.tentativas = tentativas.filter((t) => t.local_id === p.local_id);
+    p.adiada = p.adiada && p.entregas.some((e) => e.estado === 'em_rota'); // depois de feita, a marca não interessa mais
   }
   // quilômetros e minutos reais quando há trajeto por ruas; senão, estimativa em linha reta e sem tempo
   const km = rota.metros != null ? Math.round(rota.metros / 100) / 10 : estimarKm(paradas, partida);
@@ -619,7 +690,12 @@ export async function editarRota(q, rotaId, d) {
     for (const [i, localId] of nova.entries()) await q('UPDATE paradas SET ordem = $1 WHERE rota_id = $2 AND local_id = $3', [i + 1, rotaId, localId]);
     await atualizarTrajeto(q, rotaId);
   }
-  if (d.otimizar) await ordenar(q, rotaId);
+  if (d.otimizar) {
+    // rota em andamento (já tem parada feita): só o que falta é reordenado, a partir de onde o entregador está
+    const emAndamento = rota.estado === 'liberada' && await q.um(
+      `SELECT 1 FROM paradas p WHERE p.rota_id = $1 AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') LIMIT 1`, [rotaId]);
+    if (emAndamento) await reordenarRestantes(q, rotaId); else await ordenar(q, rotaId);
+  }
   if (d.entregador_id !== undefined) {
     exigir(!d.entregador_id || await q.um('SELECT 1 FROM entregadores WHERE id = $1 AND ativo', [d.entregador_id]), 'Entregador não encontrado.', 404);
     await q('UPDATE rotas SET entregador_id = $1 WHERE id = $2', [d.entregador_id || null, rotaId]);

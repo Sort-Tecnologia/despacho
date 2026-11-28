@@ -51,8 +51,9 @@ async function enviarFila() {
     let mandou = false;
     for (const item of lerFila()) {
       try {
-        if (item.ids) await api(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { ...item.corpo, entrega_ids: item.ids } });
-        else await api(`/api/e/${codigo}/entregas/${item.id}/desfecho`, { metodo: 'POST', corpo: item.corpo });
+        const r = item.ids ? await api(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { ...item.corpo, entrega_ids: item.ids } })
+          : await api(`/api/e/${codigo}/entregas/${item.id}/desfecho`, { metodo: 'POST', corpo: item.corpo });
+        if (r.reordenando) recarregarEmBreve();
       } catch (e) {
         if (e.semConexao) break; // continua sem sinal: tenta de novo depois
         recado(`${item.nome}: ${e.message}`, true); // o servidor recusou (já tinha sido registrada, rota mudou): sai da fila
@@ -79,6 +80,11 @@ async function carregar() {
   }
   aplicarFila();
   desenhar();
+}
+
+/** O servidor está refazendo a ordem do que falta: busca a rota de novo em instantes (sem mexer em folha aberta). */
+function recarregarEmBreve() {
+  for (const ms of [3000, 10_000, 25_000]) setTimeout(() => { if (!folhaRaiz.children.length) carregar(); }, ms);
 }
 
 let feitasAbertas = false; // se a lista de paradas concluídas está aberta (não fecha sozinha a cada atualização)
@@ -134,9 +140,18 @@ function cartaoParada(p, i, destaque) {
           [p.chegada_min != null ? `Chegada prevista ${horaMin(p.chegada_min)}` : null, p.horarios?.length ? `recebe ${horariosTexto(p.horarios)}` : null].filter(Boolean).join(' · ')) : null,
         aberta && p.fora_do_horario ? el('p.pequeno', { style: 'margin-top:4px;color:var(--erro)' }, 'Pela previsão, você chega com o local já fechado. Avise a central.') : null,
         aberta && p.espera_s >= 120 ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, `Pela previsão, você chega ${tempoTexto(p.espera_s)} antes de abrir.`) : null,
+        aberta && p.adiada ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, 'Deixada para depois.') : null,
         aberta ? el('div.linha', { style: 'margin-top:10px;gap:8px' },
           el('a.botao' + (destaque ? '.principal' : ''), { href: linkMapa(p), target: '_blank', rel: 'noopener' }, destaque ? 'Navegar' : 'Abrir no mapa'),
-          el('a.botao', { href: linkWaze(p), target: '_blank', rel: 'noopener' }, 'Waze')) : null)),
+          el('a.botao', { href: linkWaze(p), target: '_blank', rel: 'noopener' }, 'Waze'),
+          // chegou e não dá para entregar agora (fechado, quem recebe saiu): a parada vai para o fim desta rota
+          destaque && !p.adiada && rota.paradas.some((x) => x !== p && !x.adiada && paradaAberta(x)) ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+            if (!confirm(`Deixar "${p.nome}" para o fim da rota?`)) return;
+            await api(`/api/e/${codigo}/paradas/${p.local_id}/adiar`, { metodo: 'POST' });
+            recado('Parada deixada para depois. A ordem foi refeita.');
+            await carregar();
+            scrollTo({ top: 0 });
+          }) }, 'Deixar para depois') : null) : null)),
     // vários destinatários na mesma parada: um registro só para todos (quem recebe costuma ser a mesma pessoa)
     abertas.length > 1 ? el('div.todas', el('button.botao-grande' + (destaque ? '.principal' : ''), { onclick: () => abrirFolha(abertas, p) }, `Registrar todas (${abertas.length})`)) : null,
     p.entregas.map((e) => el('div.entrega',
@@ -268,8 +283,9 @@ function abrirFolha(lista, parada) {
     const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim(), observacao: obs.value.trim(), foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
     const uma = ids.length === 1 ? lista.find((e) => e.id === ids[0]) : null;
     try {
-      if (uma) await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo });
-      else await api(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { ...corpo, entrega_ids: ids } });
+      const r = uma ? await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo })
+        : await api(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { ...corpo, entrega_ids: ids } });
+      if (r.reordenando) recarregarEmBreve();
     } catch (erro) {
       if (!erro.semConexao) throw erro;
       // sem sinal: guarda no celular e segue a rota; vai sozinho quando o sinal voltar

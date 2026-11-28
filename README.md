@@ -43,6 +43,17 @@ Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e Jav
 
 O horário conta só a hora do dia, não o dia da semana, e considera que chegar antes de fechar basta.
 
+## Quando o entregador sai do roteiro
+
+- **Deixar para depois.** Na parada da vez, o entregador pode deixá-la para o fim da rota (chegou e estava
+  fechado, quem recebe saiu). Ela fica marcada, o painel é avisado e a parada seguinte assume. É diferente de
+  "local fechado", que devolve as entregas para a fila de outra rota.
+- **Parada feita fora da ordem.** Se ele termina uma parada que não era a da vez, o que falta é reordenado a
+  partir de onde ele está: a posição do celular, se foi mandada nos últimos 5 minutos; senão a última parada
+  feita. O registro dele não espera por isso: a ordem nova chega à página alguns segundos depois.
+- **"Menor caminho" com a rota em andamento** mexe só no que falta; o que já foi feito não sai do lugar e o que
+  foi deixado para depois continua no fim.
+
 ## Ao vivo
 
 - O entregador liga "Compartilhar localização" na página dele; o celular manda a posição a cada 10 segundos e o

@@ -14,7 +14,7 @@ acompanhamento, resultados) e está versionado (repositório privado `davicavalc
 2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
 3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
 
-Conferência: `npm test` (24 testes) e `node testes/telas.mjs` (percorre 26 telas no Edge sem janela).
+Conferência: `npm test` (25 testes) e `node testes/telas.mjs` (percorre 27 telas no Edge sem janela).
 
 ## O que espera resposta do Davi
 
@@ -114,7 +114,10 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
 4. FEITO (27/11): horário de cada local entrando na ordem das paradas. Falta cadastrar os horários reais: nenhum
    dos 96 locais da campanha tem horário preenchido, e as 7 rotas de demonstração saem todas às 8h.
 5. FEITO (27/11): acompanhamento do dia, como alertas na lista de rotas e no Início (sem tela nova).
-6. Refazer a ordem a partir de onde o entregador está, quando ele pula uma parada.
+6. FEITO (27/11): "Deixar para depois" na parada da vez e reordenação do que falta quando o entregador faz uma
+   parada fora da ordem (migração `20261128090000_paradas_adiadas`).
+
+Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 
 **Bloco 2, para virar modelo do Bistroo:**
 

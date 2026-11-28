@@ -239,19 +239,34 @@ rota('GET', '/arquivos/:nome', 'painel', (c) => {
   arquivo(c.res, path.join(PASTA_ARQUIVOS, c.conta, c.p.nome), 'private, max-age=3600');
 });
 
+// O entregador terminou uma parada fora da ordem: o que falta é reordenado a partir de onde ele está. Isso consulta
+// o serviço de ruas, que pode demorar; por isso roda depois da resposta, e o registro dele nunca espera por isso.
+const reordenando = new Set();
+function reordenarDepois(conta, rotaId) {
+  const tarefa = comConta(conta, (q) => R.reordenarRestantes(q, rotaId))
+    .then((mudou) => { if (mudou) publicar(conta, { tipo: 'rotas' }); })
+    .catch((e) => console.error('[reordenar]', rotaId, e.message))
+    .finally(() => reordenando.delete(tarefa));
+  reordenando.add(tarefa);
+}
+/** Para os testes e para o desligamento: espera as reordenações em curso terminarem. */
+export const reordenacoesEmCurso = () => Promise.all([...reordenando]);
+
 // entregador (acesso pelo código do link)
 rota('GET', '/api/e/:codigo', 'entregador', async (c) => ({ ...(await R.detalheRota(c.q, c.rotaId)), desfechos: R.DESFECHOS }));
 rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => {
   const id = numero(c.p.id);
   const d = await corpoJson(c.req);
-  const e = await c.q.um('SELECT rota_id FROM entregas WHERE id = $1', [id]);
+  const e = await c.q.um('SELECT rota_id, local_id FROM entregas WHERE id = $1', [id]);
   if (!e || e.rota_id !== c.rotaId) throw new R.Recusa('Essa entrega não está nesta rota.', 404);
   const foto = d.desfecho === 'entregue' && d.foto ? salvarFoto(c.conta, id, d.foto) : '';
   const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
   await R.registrarDesfecho(c.q, id, { ...d, foto }, quem);
   const nome = (await c.q.um('SELECT t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]))?.nome;
   c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, entrega_id: id, desfecho: d.desfecho, nome, recebido_por: String(d.recebido_por ?? '').slice(0, 120), autor: quem });
-  return { ok: true };
+  const furou = !!e.local_id && await R.furouAOrdem(c.q, c.rotaId, [e.local_id]);
+  if (furou) c.depois(() => reordenarDepois(c.conta, c.rotaId));
+  return { ok: true, reordenando: furou };
 });
 // várias entregas da rota de uma vez, com o mesmo desfecho (a recepção recebe por todos; a clínica está fechada)
 rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
@@ -264,7 +279,17 @@ rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
   const n = r.registradas.length;
   if (n) c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, desfecho: d.desfecho, autor: quem, recebido_por: String(d.recebido_por ?? '').slice(0, 120), quantas: n,
     nome: n === 1 ? r.registradas[0].nome : `${n} entregas${r.local ? ` em ${r.local}` : ''}` });
-  return { ok: true, registradas: n, ignoradas: r.ignoradas };
+  const furou = n > 0 && await R.furouAOrdem(c.q, c.rotaId, r.local_ids);
+  if (furou) c.depois(() => reordenarDepois(c.conta, c.rotaId));
+  return { ok: true, registradas: n, ignoradas: r.ignoradas, reordenando: furou };
+});
+// deixar uma parada para depois: ela vai para o fim da rota e o resto é reordenado a partir de onde ele está
+rota('POST', '/api/e/:codigo/paradas/:local/adiar', 'entregador', async (c) => {
+  const r = await R.adiarParada(c.q, c.rotaId, numero(c.p.local));
+  const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
+  c.avisar({ tipo: 'rotas' });
+  c.avisar({ tipo: 'adiada', rota_id: c.rotaId, nome: r.nome, autor: quem });
+  return { ok: true };
 });
 // onde o entregador está (o celular manda enquanto a rota está aberta e ele deixou compartilhar)
 const ultimaPosicao = new Map();
@@ -339,7 +364,8 @@ async function atender(req, res) {
     if (!m) continue;
     const c = { req, res, url, p: Object.fromEntries(r.nomes.map((n, i) => [n, m[i + 1]])) };
     const responder = (saida) => { if (!res.writableEnded && !res.headersSent && saida !== undefined) json(res, 200, saida); };
-    const avisos = [];
+    const avisos = [], depois = [];
+    c.depois = (fn) => depois.push(fn); // roda depois de gravar e responder (o que não pode segurar a resposta)
     c.avisar = (evento) => avisos.push(evento);
 
     if (r.acesso === 'aberto') return responder(await r.fn(c));
@@ -373,7 +399,9 @@ async function atender(req, res) {
     }
     const saida = await comConta(c.conta, (q) => { c.q = q; return r.fn(c); });
     for (const evento of avisos) publicar(c.conta, evento); // só depois de gravado: quem recebe o aviso já encontra o dado
-    return responder(saida);
+    responder(saida);
+    for (const fn of depois) fn();
+    return;
   }
   if (caminho.startsWith('/api/')) return json(res, 404, { erro: 'Rota não encontrada.' });
   res.writeHead(404, CABECALHOS);
