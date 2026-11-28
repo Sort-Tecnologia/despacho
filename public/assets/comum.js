@@ -114,6 +114,12 @@ export function haQuanto(iso) {
   if (s < 5400) return `há ${Math.round(s / 60)} min`;
   return `há ${Math.round(s / 3600)} h`;
 }
+/** Minutos desde a meia-noite → "08:30". */
+export const horaMin = (min) => (min == null ? '' : `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`);
+/** "08:30" → minutos desde a meia-noite (null se vazio). */
+export const minDaHora = (texto) => { const m = /^(\d{2}):(\d{2})/.exec(texto ?? ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+/** [[480, 720], [840, 1080]] → "08:00–12:00 e 14:00–18:00". Vazio quando o local recebe a qualquer hora. */
+export const horariosTexto = (h) => (h?.length ? h.map(([a, b]) => `${horaMin(a)}–${horaMin(b)}`).join(' e ') : '');
 /** Hora do relógio daqui a tantos segundos: "14:32". */
 export const horaDaqui = (segundos) => new Date(Date.now() + segundos * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 

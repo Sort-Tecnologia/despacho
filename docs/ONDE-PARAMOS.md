@@ -5,7 +5,8 @@ Atualizado em 28/11/2026. Leia isto antes de retomar.
 ## Em uma frase
 
 O Despacho funciona inteiro no computador (campanha Vinhos 2026 carregada, rotas por ruas, tempo real,
-acompanhamento, resultados), mas **não está publicado nem versionado**: o entregador ainda não consegue usar da rua.
+acompanhamento, resultados) e está versionado (repositório privado `davicavalcanti1/despacho`, desde 27/11), mas
+**não está publicado**: o entregador ainda não consegue usar da rua.
 
 ## Como subir de novo
 
@@ -13,15 +14,14 @@ acompanhamento, resultados), mas **não está publicado nem versionado**: o entr
 2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
 3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
 
-Conferência: `npm test` (17 testes) e `node testes/telas.mjs` (percorre 26 telas no Edge sem janela).
+Conferência: `npm test` (24 testes) e `node testes/telas.mjs` (percorre 26 telas no Edge sem janela).
 
 ## O que espera resposta do Davi
 
-Para publicar, ficaram três perguntas sem resposta:
+Para publicar, das três perguntas a primeira foi respondida em 27/11 ("sim": repositório privado criado). Faltam:
 
-1. Posso criar o repositório privado no GitHub e fazer o primeiro commit? (A pasta não tem `git init`.)
-2. Qual endereço usar (ex.: `despacho.` em algum domínio dele)?
-3. O banco fica no mesmo Postgres do Bistroo na VPS ou em um separado?
+1. Qual endereço usar (ex.: `despacho.` em algum domínio dele)?
+2. O banco fica no mesmo Postgres do Bistroo na VPS ou em um separado?
 
 O passo a passo da publicação está pronto em `docs/IMPLANTACAO.md`. O `Dockerfile` nunca foi construído (o
 computador não tem Docker): o primeiro build na VPS é também o primeiro teste dele.
@@ -80,6 +80,10 @@ nome de campo precise de ajuste antes do segundo.
 9. Uso na rua (27/11 à noite): página do entregador com a parada da vez em destaque, Navegar e Waze, concluídas
    recolhidas; "Registrar todas" por parada (207 das 241 entregas em rota estão em parada com mais de um
    destinatário; San Pietro tem 32); posição do celular no histórico de cada registro; planilha da operação.
+10. Horário de recebimento por local e hora de saída por rota, com a ordem das paradas feita pelo relógio e a
+    previsão em hora de relógio (migração `20261128070000_horarios`, já aplicada no banco local).
+11. Acompanhamento do dia: alertas na lista de rotas e no Início (atraso contra o plano, parada fora do horário,
+    entregador sem posição, rota na rua sem entregador).
 
 ## O que falta para "tão bom quanto o iFood" (a régua que o Davi deu)
 
@@ -99,12 +103,13 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
 
 **Bloco 1, para os vinhos saírem (nesta ordem):**
 
-1. Publicar com https. Depende das três respostas acima. Sem isso nada do que existe funciona no celular.
+1. Publicar com https. Depende das duas respostas acima. Sem isso nada do que existe funciona no celular.
 2. Teste na rua com um celular de verdade: uma rota curta, localização ligada, um registro sem sinal.
 3. Dados de verdade: confirmar os endereços (a confirmação em massa foi de demonstração), os 52 sem local, os 7
    locais sem ponto, refazer as rotas com dia, limite e entregadores reais.
-4. Horário de cada local (manhã, tarde, fecha no almoço) entrando na ordem das paradas. Hoje é só texto livre.
-5. Tela de acompanhamento do dia no painel: quem está atrasado, quem parou de mandar posição, o que falhou.
+4. FEITO (27/11): horário de cada local entrando na ordem das paradas. Falta cadastrar os horários reais: nenhum
+   dos 96 locais da campanha tem horário preenchido, e as 7 rotas de demonstração saem todas às 8h.
+5. FEITO (27/11): acompanhamento do dia, como alertas na lista de rotas e no Início (sem tela nova).
 6. Refazer a ordem a partir de onde o entregador está, quando ele pula uma parada.
 
 **Bloco 2, para virar modelo do Bistroo:**

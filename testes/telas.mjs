@@ -40,10 +40,15 @@ let locais = await chamar(`/api/operacoes/${op.id}/locais`);
 const pontos = { 'Edifício Central': [-23.5505, -46.6333], 'Clínica do Parque': [-23.5875, -46.6576], 'Hospital do Norte': [-23.5015, -46.6245], 'Centro Médico Sul': [-23.6245, -46.6992] };
 for (const l of locais) if (pontos[l.nome]) await chamar(`/api/locais/${l.id}`, 'PATCH', { lat: pontos[l.nome][0], lng: pontos[l.nome][1], endereco: 'Endereço de exemplo, 100', cidade: 'São Paulo' });
 await chamar('/api/locais', 'POST', { nome: 'Sede', lat: -23.5617, lng: -46.6559, partida: true, cidade: 'São Paulo' });
+// horário de recebimento: um local que fecha no almoço e outro que só recebe de manhã
+await chamar(`/api/locais/${locais.find((l) => l.nome === 'Edifício Central').id}`, 'PATCH', { horarios: [[480, 720], [840, 1080]] });
+await chamar(`/api/locais/${locais.find((l) => l.nome === 'Hospital do Norte').id}`, 'PATCH', { horarios: [[420, 540]] });
 for (const l of locais.filter((x) => ['Edifício Central', 'Clínica do Parque', 'Hospital do Norte'].includes(x.nome))) await chamar(`/api/locais/${l.id}/confirmar`, 'POST', { operacao_id: op.id });
 const entregador = await chamar('/api/entregadores', 'POST', { nome: 'Rafael' });
 locais = await chamar(`/api/operacoes/${op.id}/locais`);
-const rota = await chamar(`/api/operacoes/${op.id}/rotas`, 'POST', { dia: new Date().toISOString().slice(0, 10), entregador_id: entregador.id, local_ids: locais.filter((l) => l.prontas > 0).map((l) => l.id) });
+// rota de hoje (no fuso da operação), com saída marcada para duas horas atrás: aparece como atrasada no painel
+const agora = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+const rota = await chamar(`/api/operacoes/${op.id}/rotas`, 'POST', { dia: `${agora.year}-${agora.month}-${agora.day}`, saida_min: Math.max(0, Number(agora.hour) * 60 + Number(agora.minute) - 120), entregador_id: entregador.id, local_ids: locais.filter((l) => l.prontas > 0).map((l) => l.id) });
 const { link } = await chamar(`/api/rotas/${rota.id}/link`, 'POST');
 const codigo = link.split('/e/')[1];
 const vista = await chamar(`/api/e/${codigo}`);

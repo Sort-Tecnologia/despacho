@@ -1,6 +1,6 @@
 // Página do entregador: abre pelo link, no celular, sem senha. Mostra as paradas em ordem, registra o que
 // aconteceu em cada entrega, manda a posição para a central (se ele ligar) e guarda o registro quando falta sinal.
-import { api, el, recado, agir, dataBR, plural, linkMapa, linkWaze, linksGoogle, tempoTexto, horaDaqui, DESFECHOS } from '/assets/comum.js';
+import { api, el, recado, agir, dataBR, plural, linkMapa, linkWaze, linksGoogle, tempoTexto, horaMin, horariosTexto, DESFECHOS } from '/assets/comum.js';
 
 const codigo = location.pathname.split('/e/')[1];
 const tela = document.getElementById('tela');
@@ -130,7 +130,10 @@ function cartaoParada(p, i, destaque) {
         el('p.suave.pequeno', [p.endereco, p.cidade].filter(Boolean).join(' · ') || null),
         p.observacao ? el('p.pequeno', { style: 'margin-top:4px' }, p.observacao) : null,
         p.ponto_aproximado && aberta ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, 'Local sem ponto exato no mapa: confira o endereço ao chegar.') : null,
-        aberta && p.previsao_s != null && rota.estado === 'liberada' ? el('p.suave.pequeno', { style: 'margin-top:4px' }, `Chegada prevista ${horaDaqui(p.previsao_s)}`) : null,
+        aberta && (p.chegada_min != null || p.horarios?.length) ? el('p.suave.pequeno', { style: 'margin-top:4px' },
+          [p.chegada_min != null ? `Chegada prevista ${horaMin(p.chegada_min)}` : null, p.horarios?.length ? `recebe ${horariosTexto(p.horarios)}` : null].filter(Boolean).join(' · ')) : null,
+        aberta && p.fora_do_horario ? el('p.pequeno', { style: 'margin-top:4px;color:var(--erro)' }, 'Pela previsão, você chega com o local já fechado. Avise a central.') : null,
+        aberta && p.espera_s >= 120 ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, `Pela previsão, você chega ${tempoTexto(p.espera_s)} antes de abrir.`) : null,
         aberta ? el('div.linha', { style: 'margin-top:10px;gap:8px' },
           el('a.botao' + (destaque ? '.principal' : ''), { href: linkMapa(p), target: '_blank', rel: 'noopener' }, destaque ? 'Navegar' : 'Abrir no mapa'),
           el('a.botao', { href: linkWaze(p), target: '_blank', rel: 'noopener' }, 'Waze')) : null)),

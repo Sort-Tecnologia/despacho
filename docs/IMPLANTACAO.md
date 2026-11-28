@@ -26,6 +26,7 @@ No EasyPanel, crie um serviço do tipo "App" apontando para o repositório, com 
 | `DESPACHO_PROXY` | `1` (está atrás do proxy https do EasyPanel) |
 | `DESPACHO_URL` | o endereço público, ex.: `https://despacho.seudominio.com.br` (vai nos links do entregador) |
 | `DESPACHO_OSRM` | vazio (servidor público de rotas) ou o endereço de um OSRM próprio |
+| `DESPACHO_FUSO` | vazio (`America/Fortaleza`) ou o fuso da operação: é nele que valem a hora de saída e o horário dos locais |
 
 - Porta do serviço: `3400`. Verificação de saúde: `GET /saude`.
 - Volume: monte um volume em `/app/dados` (fotos de comprovante). Sem volume, as fotos somem a cada publicação.

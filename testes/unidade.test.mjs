@@ -1,7 +1,7 @@
 // Testes sem banco: ordem das paradas, chave de nomes e leitura de CSV.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { otimizar, dividir, melhorOrdem, pontosDaMatriz, distanciaKm, estimarKm } from '../src/otimizar.js';
+import { otimizar, dividir, melhorOrdem, pontosDaMatriz, distanciaKm, estimarKm, encaixar, simular } from '../src/otimizar.js';
 import { chave, lerCsv } from '../src/texto.js';
 
 test('distância entre dois pontos conhecidos de Campina Grande', () => {
@@ -98,4 +98,50 @@ test('CSV com ponto e vírgula, BOM, aspas e campo com quebra de linha', () => {
 
 test('CSV com vírgula também é lido', () => {
   assert.deepEqual(lerCsv('nome,local\nAna,Imago'), [{ nome: 'Ana', local: 'Imago' }]);
+});
+
+// ── horário de recebimento ──────────────────────────────────────────────────
+const H = (h, m = 0) => h * 3600 + m * 60;
+
+test('encaixar: dentro do horário, antes de abrir, no intervalo do almoço e depois de fechar', () => {
+  const dia = [[H(8), H(12)], [H(14), H(18)]];
+  assert.deepEqual(encaixar(H(9), dia), { inicio: H(9), espera: 0, atraso: 0, fora: false });
+  assert.deepEqual(encaixar(H(7), dia), { inicio: H(8), espera: 3600, atraso: 0, fora: false });
+  assert.deepEqual(encaixar(H(13), dia), { inicio: H(14), espera: 3600, atraso: 0, fora: false });
+  assert.deepEqual(encaixar(H(19), dia), { inicio: H(19), espera: 0, atraso: 3600, fora: true });
+  assert.deepEqual(encaixar(H(3), []), { inicio: H(3), espera: 0, atraso: 0, fora: false });
+});
+
+// três locais em linha, a 10 minutos um do outro, saindo da partida (índice 0 da matriz); 10 minutos em cada parada
+const LINHA = [[0, 600, 1200, 1800], [600, 0, 600, 1200], [1200, 600, 0, 600], [1800, 1200, 600, 0]];
+const PARTIDA = { lat: 0, lng: 0 };
+const tresEmLinha = (janelas) => ['a', 'b', 'c'].map((id, i) => ({ id, lat: 0, lng: i + 1, janelas: janelas[id] }));
+const SAINDO_AS_8 = { saida: H(8), servico: () => 600 };
+
+test('local que fecha cedo passa na frente, mesmo sendo o mais distante', () => {
+  const paradas = tresEmLinha({ c: [[H(8), H(8, 35)]] });
+  // pelo menor caminho o último chegaria às 08:50, com o local fechado desde 08:35
+  assert.deepEqual(otimizar(paradas, PARTIDA, LINHA).ordem, ['a', 'b', 'c']);
+  assert.equal(simular([1, 2, 3], LINHA, 0, H(8), [null, { servico: 600 }, { servico: 600 }, { servico: 600, janelas: paradas[2].janelas }]).fora, 1);
+  assert.equal(simular([3, 2, 1], LINHA, 0, H(8), [null, { servico: 600 }, { servico: 600 }, { servico: 600, janelas: paradas[2].janelas }]).fora, 0);
+  assert.deepEqual(otimizar(paradas, PARTIDA, LINHA, SAINDO_AS_8).ordem, ['c', 'b', 'a']);
+});
+
+test('local que só abre mais tarde fica para o fim, em vez de o entregador esperar na porta', () => {
+  const r = otimizar(tresEmLinha({ a: [[H(10), H(12)]] }), PARTIDA, LINHA, SAINDO_AS_8);
+  assert.equal(r.ordem.at(-1), 'a');
+});
+
+test('sem horário em nenhum local, a ordem pelo relógio é a do menor caminho', () => {
+  assert.deepEqual(otimizar(tresEmLinha({}), PARTIDA, LINHA, SAINDO_AS_8).ordem, ['a', 'b', 'c']);
+  // e sem a matriz do serviço de ruas (linha reta) o horário continua valendo
+  assert.deepEqual(otimizar(tresEmLinha({ c: [[H(8), H(8, 20)]] }).map((p) => ({ ...p, lng: p.lng / 100 })), PARTIDA, null, SAINDO_AS_8).ordem, ['c', 'b', 'a']);
+  // com folga no horário, o menor caminho já serve e é mantido
+  assert.deepEqual(otimizar(tresEmLinha({ c: [[H(8), H(8, 35)]] }).map((p) => ({ ...p, lng: p.lng / 100 })), PARTIDA, null, SAINDO_AS_8).ordem, ['a', 'b', 'c']);
+});
+
+test('horário impossível não trava a ordem: a parada fica marcada como fora e as outras seguem', () => {
+  const paradas = tresEmLinha({ b: [[H(6), H(7)]] });
+  const r = otimizar(paradas, PARTIDA, LINHA, SAINDO_AS_8);
+  assert.equal(new Set(r.ordem).size, 3);
 });

@@ -25,6 +25,24 @@ Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e Jav
 6. **Ano seguinte.** A lista nova entra só com nome e documento (CRM); quem já está no cadastro recebe o
    endereço conhecido, e só os novos ficam sem local.
 
+## Horário e acompanhamento do dia
+
+- **Horário de recebimento.** Cada local pode ter até dois períodos (manhã e tarde, com o almoço fechado no meio).
+  Em branco, recebe a qualquer hora. Cada rota tem uma hora de saída (padrão 8h).
+- **Ordem pelo relógio.** Quando algum local da rota tem horário, a ordem das paradas deixa de ser só o menor
+  caminho: o sistema percorre a rota no relógio (saída, direção, tempo parado em cada lugar) e evita chegar com o
+  local fechado, mesmo que o caminho fique mais longo. Local que só abre mais tarde vai para o fim, em vez de o
+  entregador esperar na porta. Vale em "Nova rota", "Dividir tudo em rotas" e "Menor caminho".
+- **Previsão em hora de relógio.** Cada parada mostra a chegada prevista (08:40), a espera quando chega antes de
+  abrir e o aviso "chega com o local fechado" quando a rota não alcança o horário. Com a rota ainda sendo montada
+  (ou liberada de véspera) a conta parte da hora de saída; com a rota na rua no dia dela, parte de agora.
+- **Alertas.** A lista de rotas e o Início mostram o que pede atenção: rota atrasada em relação ao plano (10 min
+  ou mais), parada fora do horário, entregador que parou de mandar posição há mais de 5 min e rota na rua sem
+  entregador definido. Com rota na rua a tela se atualiza a cada minuto.
+- Sem o serviço de ruas a previsão continua existindo, estimada pela linha reta (25 km/h de média na cidade).
+
+O horário conta só a hora do dia, não o dia da semana, e considera que chegar antes de fechar basta.
+
 ## Ao vivo
 
 - O entregador liga "Compartilhar localização" na página dele; o celular manda a posição a cada 10 segundos e o
@@ -34,7 +52,8 @@ Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e Jav
 - O painel se atualiza sozinho (Server-Sent Events em `/api/ao-vivo`): entrega registrada, rota alterada e posição
   nova chegam sem recarregar. A bolinha verde no alto indica que a ligação está ativa.
 - Cada parada mostra a chegada prevista: tempo de carro de cada trecho mais o tempo parado nas anteriores
-  (`DESPACHO_ATENDIMENTO_PARADA_S`, padrão 180, e `DESPACHO_ATENDIMENTO_ENTREGA_S`, padrão 60).
+  (`DESPACHO_ATENDIMENTO_PARADA_S`, padrão 180, e `DESPACHO_ATENDIMENTO_ENTREGA_S`, padrão 60). As horas são
+  contadas no fuso de `DESPACHO_FUSO` (padrão `America/Fortaleza`).
 - Sem sinal, o registro do entregador fica guardado no celular e é enviado quando a conexão volta.
 
 Limites: a localização só funciona em endereço seguro (https, ou localhost no computador) e só enquanto a página
@@ -107,7 +126,6 @@ A mesma `ref_externa` nunca cria duas entregas. As entregas da API caem numa ope
 
 - O trajeto por ruas vem de um servidor OSRM (`DESPACHO_OSRM`; por padrão, o público de demonstração). Considera mão
   de rua, não considera trânsito. Para uso contínuo (Bistroo), o certo é ter um servidor próprio.
-- O tempo mostrado é só o de direção: não inclui estacionar, subir e entregar em cada parada.
 - O link do entregador vale enquanto não for gerado outro para a mesma rota.
 - O mapa usa OpenStreetMap; a busca de endereço envia só o texto do endereço.
 

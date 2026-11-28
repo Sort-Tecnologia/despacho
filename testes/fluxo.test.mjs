@@ -342,3 +342,100 @@ test('parada com vários destinatários: registro de uma vez, posição no compr
   assert.equal(linhaDe('Pedro')[col('Nome')], "'=Pedro Fórmula");
   assert.equal((await fetch(`${base}/api/operacoes/${op.id}/planilha`)).status, 401);
 });
+
+test('horário de recebimento: valida, entra na ordem das paradas e aparece na previsão', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Horários' } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento;local\nHugo Hora;801/PB;Perto da Base\nIvo Hora;802/PB;Meio do Caminho\nJoana Hora;803/PB;Longe da Base' } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const [perto, meio, longe] = ['Perto da Base', 'Meio do Caminho', 'Longe da Base'].map((n) => locais.find((l) => l.nome === n));
+  // a Base (partida, criada no primeiro teste) fica em -7.22, -35.89; os três locais seguem em linha para o leste
+  for (const [l, lng] of [[perto, -35.88], [meio, -35.87], [longe, -35.86]]) await chamar(`/api/locais/${l.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng } });
+
+  // horário inválido é recusado: fim antes do começo, períodos sobrepostos, mais de dois períodos
+  for (const horarios of [[[600, 500]], [[480, 720], [700, 900]], [[1, 2], [3, 4], [5, 6]], 'manhã'])
+    assert.equal((await chamar(`/api/locais/${longe.id}`, { metodo: 'PATCH', cookie, corpo: { horarios } })).status, 400, JSON.stringify(horarios));
+  // o mais distante só recebe das 08:00 às 08:12; os períodos são guardados em ordem
+  await chamar(`/api/locais/${longe.id}`, { metodo: 'PATCH', cookie, corpo: { horarios: [[480, 492]] } });
+  await chamar(`/api/locais/${meio.id}`, { metodo: 'PATCH', cookie, corpo: { horarios: [[840, 1080], [480, 720]] } });
+  const salvos = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  assert.deepEqual(salvos.find((l) => l.id === meio.id).horarios, [[480, 720], [840, 1080]]);
+  // lista vazia tira o horário; editar outro campo não mexe nele
+  await chamar(`/api/locais/${meio.id}`, { metodo: 'PATCH', cookie, corpo: { horarios: [] } });
+  await chamar(`/api/locais/${longe.id}`, { metodo: 'PATCH', cookie, corpo: { observacao: 'portaria' } });
+  assert.deepEqual((await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados.filter((l) => [meio.id, longe.id].includes(l.id)).map((l) => l.horarios).sort(), [[], [[480, 492]]]);
+
+  // saindo às 08:00, o distante vai primeiro: em qualquer ordem que passe antes por outro local ele é alcançado
+  // depois das 08:12 (cada trecho leva uns 3,6 min e cada parada, 4 min)
+  const nova = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-12', saida_min: 480, local_ids: [perto.id, meio.id, longe.id], incluir_a_confirmar: true } })).dados;
+  let rota = (await chamar(`/api/rotas/${nova.id}`, { cookie })).dados;
+  assert.deepEqual(rota.paradas.map((p) => p.nome), ['Longe da Base', 'Meio do Caminho', 'Perto da Base']);
+  assert.deepEqual({ saida: rota.saida_min, aoVivo: rota.ao_vivo, horarios: rota.paradas[0].horarios, fora: rota.paradas.some((p) => p.fora_do_horario) }, { saida: 480, aoVivo: false, horarios: [[480, 492]], fora: false });
+  // sem serviço de ruas a previsão é estimada: cerca de 3,3 km a 25 km/h com o fator de rua dá uns 11 minutos
+  assert.ok(rota.paradas[0].chegada_min >= 488 && rota.paradas[0].chegada_min <= 493, `chegada na primeira parada: ${rota.paradas[0].chegada_min}`);
+  assert.ok(rota.termino_min > rota.paradas[2].chegada_min && rota.paradas[2].chegada_min > rota.paradas[1].chegada_min);
+
+  // saída às 07:00: o distante é alcançado antes de abrir e a previsão mostra a espera
+  rota = (await chamar(`/api/rotas/${nova.id}`, { metodo: 'PATCH', cookie, corpo: { saida_min: 420 } })).dados;
+  assert.ok(rota.paradas[0].espera_s > 2400 && !rota.paradas[0].fora_do_horario, `espera: ${rota.paradas[0].espera_s}`);
+  // refazendo a ordem com a saída nova, ele volta para o fim: os outros dois são feitos enquanto ele não abre
+  rota = (await chamar(`/api/rotas/${nova.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } })).dados;
+  assert.equal(rota.paradas.at(-1).nome, 'Longe da Base');
+  assert.equal((await chamar(`/api/rotas/${nova.id}`, { metodo: 'PATCH', cookie, corpo: { saida_min: 2000 } })).status, 400);
+
+  // horário que a rota não alcança: a parada sai marcada, e o entregador vê o mesmo aviso
+  await chamar(`/api/locais/${perto.id}`, { metodo: 'PATCH', cookie, corpo: { horarios: [[300, 360]] } });
+  rota = (await chamar(`/api/rotas/${nova.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } })).dados;
+  assert.deepEqual(rota.paradas.filter((p) => p.fora_do_horario).map((p) => p.nome), ['Perto da Base']);
+  const codigo = (await chamar(`/api/rotas/${nova.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+  const vista = (await chamar(`/api/e/${codigo}`)).dados;
+  assert.equal(vista.paradas.find((p) => p.nome === 'Perto da Base').fora_do_horario, true);
+  // liberada para um dia que ainda não chegou: a previsão continua contando da hora de saída, não de agora
+  assert.equal(vista.ao_vivo, false);
+
+  // divisão automática: a ordem pronta pelo menor caminho é refeita pelo relógio quando há horário
+  await chamar(`/api/rotas/${nova.id}`, { metodo: 'DELETE', cookie });
+  await chamar(`/api/locais/${perto.id}`, { metodo: 'PATCH', cookie, corpo: { horarios: [] } });
+  const div = (await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-12', saida_min: 480, max_entregas: 10, incluir_a_confirmar: true } })).dados;
+  assert.equal(div.rotas.length, 1);
+  assert.equal((await chamar(`/api/rotas/${div.rotas[0].id}`, { cookie })).dados.paradas[0].nome, 'Longe da Base');
+});
+
+test('acompanhamento do dia: rota na rua hoje mostra o atraso contra o plano; de outro dia, não', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Dia de entrega' } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento;local\nKarla Dia;701/PB;Local do Dia\nLeo Dia;702/PB;Outro Local do Dia' } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const [um, outro] = ['Local do Dia', 'Outro Local do Dia'].map((n) => locais.find((l) => l.nome === n));
+  await chamar(`/api/locais/${um.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng: -35.88 } });
+  await chamar(`/api/locais/${outro.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng: -35.87, horarios: [[0, 1]] } });
+
+  // hoje e a hora de agora no fuso da operação (o mesmo padrão do servidor)
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  const hoje = `${p.year}-${p.month}-${p.day}`, agoraMin = Number(p.hour) * 60 + Number(p.minute);
+  const saida = Math.max(0, agoraMin - 180);
+
+  const hojeRota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: hoje, saida_min: saida, local_ids: [um.id], incluir_a_confirmar: true } })).dados;
+  const amanha = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2099-01-01', saida_min: 480, local_ids: [outro.id], incluir_a_confirmar: true } })).dados;
+  const lista = async () => Object.fromEntries((await chamar(`/api/operacoes/${op.id}/rotas`, { cookie })).dados.map((r) => [r.id, r]));
+
+  // ainda montando: não há atraso; a de outro dia já acusa a parada que só recebe à meia-noite
+  let rotas = await lista();
+  assert.deepEqual({ aoVivo: rotas[hojeRota.id].ao_vivo, atraso: rotas[hojeRota.id].atraso_min, fora: rotas[hojeRota.id].fora_do_horario }, { aoVivo: false, atraso: null, fora: 0 });
+  assert.deepEqual({ aoVivo: rotas[amanha.id].ao_vivo, atraso: rotas[amanha.id].atraso_min, fora: rotas[amanha.id].fora_do_horario }, { aoVivo: false, atraso: null, fora: 1 });
+
+  // liberadas: a de hoje passa a contar de agora, e o atraso é o quanto a saída marcada já ficou para trás
+  const codigo = (await chamar(`/api/rotas/${hojeRota.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+  await chamar(`/api/rotas/${amanha.id}/link`, { metodo: 'POST', cookie });
+  rotas = await lista();
+  assert.equal(rotas[hojeRota.id].ao_vivo, true);
+  assert.ok(Math.abs(rotas[hojeRota.id].atraso_min - (agoraMin - saida)) <= 2, `atraso ${rotas[hojeRota.id].atraso_min}, esperado perto de ${agoraMin - saida}`);
+  assert.ok(rotas[hojeRota.id].termino_min != null);
+  assert.deepEqual({ aoVivo: rotas[amanha.id].ao_vivo, atraso: rotas[amanha.id].atraso_min }, { aoVivo: false, atraso: null });
+
+  // rota terminada sai do acompanhamento
+  const vista = (await chamar(`/api/e/${codigo}`)).dados;
+  await chamar(`/api/e/${codigo}/entregas/${vista.paradas[0].entregas[0].id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
+  rotas = await lista();
+  assert.deepEqual({ estado: rotas[hojeRota.id].estado, atraso: rotas[hojeRota.id].atraso_min, fora: rotas[hojeRota.id].fora_do_horario }, { estado: 'concluida', atraso: null, fora: 0 });
+});

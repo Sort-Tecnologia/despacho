@@ -1,5 +1,5 @@
 // Painel do Despacho: Início (o que falta fazer), Entregas, Locais e Rotas.
-import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, horaDaqui, distanciaTexto } from '/assets/comum.js';
+import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, distanciaTexto, horaMin, minDaHora, horariosTexto } from '/assets/comum.js';
 
 const E = { ops: [], op: null, aba: 'inicio', filtro: '', busca: '', filtroLocais: 'com', rota: null, vistas: {}, aoPosicao: null };
 const tela = document.getElementById('tela');
@@ -64,6 +64,9 @@ function telaSemOperacao() {
 async function telaInicio() {
   const r = await api(`/api/operacoes/${E.op}/resumo`);
   const n = r.entregas, validas = n.total - n.canceladas;
+  const naRua = r.rotas.abertas ? (await api(`/api/operacoes/${E.op}/rotas`)).filter((x) => x.estado === 'liberada') : [];
+  const comAlerta = naRua.filter((x) => alertasDaRota(x).length).length;
+  E.naRua = naRua.length > 0;
   if (!n.total) {
     return tela.replaceChildren(el('div.pilha', el('h1', r.operacao.nome), cartaoImportar('Esta operação ainda não tem entregas. Importe a lista para começar.')));
   }
@@ -78,6 +81,9 @@ async function telaInicio() {
       el('div.cartao', el('div.numero.num', n.em_rota), el('div.suave', 'em rota')),
       el('div.cartao', el('div.numero.num', n.pendentes), el('div.suave', 'aguardando')),
       el('div.cartao', el('div.numero.num', n.falharam), el('div.suave', 'não entregues'))),
+    naRua.length ? el('button.passo', { onclick: () => irPara('rotas') }, el('span.n.num', naRua.length),
+      el('span', naRua.length === 1 ? 'rota na rua' : 'rotas na rua', comAlerta ? el('span.etiqueta.erro', { style: 'margin-left:10px' }, `${comAlerta} com alerta`) : el('span.etiqueta.ok', { style: 'margin-left:10px' }, 'dentro do previsto')),
+      el('span.seta', 'Acompanhar →')) : null,
     el('h2', { style: 'margin-top:8px' }, 'O que falta fazer'),
     passo(n.sem_local, n.sem_local === 1 ? 'entrega sem local definido' : 'entregas sem local definido', () => irPara('entregas', { filtro: 'sem_local' }), 'Definir'),
     passo(n.a_confirmar, n.a_confirmar === 1 ? 'endereço a confirmar' : 'endereços a confirmar', () => irPara('locais', { filtroLocais: 'confirmar' }), 'Confirmar'),
@@ -244,7 +250,7 @@ async function telaLocais() {
   tela.replaceChildren(el('div.pilha', cabecalho,
     el('p.suave.pequeno', plural(lista.length, 'local', 'locais')),
     lista.length ? el('div.lista', lista.map((l) => el('button.item', { onclick: () => gavetaLocal(l, todos) },
-      el('div.corpo', el('div.titulo', l.nome), el('div.sub', [l.endereco, l.cidade].filter(Boolean).join(' · ') || 'Sem endereço escrito')),
+      el('div.corpo', el('div.titulo', l.nome), el('div.sub', [[l.endereco, l.cidade].filter(Boolean).join(' · ') || 'Sem endereço escrito', l.horarios?.length ? `recebe ${horariosTexto(l.horarios)}` : null].filter(Boolean).join(' · '))),
       l.partida ? el('span.etiqueta.marca', 'Partida') : null,
       l.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : l.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null,
       l.nota ? el('span.etiqueta', 'Tem anotação') : null,
@@ -318,6 +324,9 @@ async function gavetaLocal(l, todos) {
   const nota = el('textarea', { rows: 3, placeholder: 'De onde veio o endereço, o que falta conferir' }, l.nota);
   const partida = el('input', { type: 'checkbox', checked: l.partida });
   const aproximado = el('input', { type: 'checkbox', checked: !!l.ponto_aproximado });
+  // horário de recebimento: até dois períodos (manhã e tarde, com o almoço fechado no meio)
+  const hora = (min, rotulo) => el('input', { type: 'time', value: min == null ? '' : horaMin(min), 'aria-label': rotulo, style: 'width:auto' });
+  const periodos = [0, 1].map((i) => [hora(l.horarios?.[i]?.[0], `Começo do ${i + 1}º período`), hora(l.horarios?.[i]?.[1], `Fim do ${i + 1}º período`)]);
   const situacaoPonto = el('p.pequeno.suave');
   const caixa = el('div.mapa');
   const buscaTexto = el('input', { placeholder: 'Buscar endereço ou colar link do Google Maps', value: '' });
@@ -350,7 +359,10 @@ async function gavetaLocal(l, todos) {
   buscaTexto.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') buscar.click(); });
 
   const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
-    const corpo = { nome: nome.value, endereco: endereco.value, cidade: cidade.value, observacao: obs.value, nota: nota.value, partida: partida.checked, ponto_aproximado: aproximado.checked, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null };
+    const horarios = periodos.map(([a, b]) => [minDaHora(a.value), minDaHora(b.value)]);
+    if (horarios.some(([a, b]) => (a == null) !== (b == null))) throw new Error('No horário de recebimento, preencha o começo e o fim do período.');
+    const corpo = { nome: nome.value, endereco: endereco.value, cidade: cidade.value, observacao: obs.value, nota: nota.value, partida: partida.checked, ponto_aproximado: aproximado.checked, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null,
+      horarios: horarios.filter(([a]) => a != null) };
     await api(novo ? '/api/locais' : `/api/locais/${l.id}`, { metodo: novo ? 'POST' : 'PATCH', corpo });
     recado('Local salvo.'); fecharGaveta(); desenhar();
   }) }, 'Salvar local');
@@ -377,7 +389,11 @@ async function gavetaLocal(l, todos) {
   }
 
   abrirGaveta(novo ? 'Novo local' : l.nome, el('div',
-    campo('Nome', nome), campo('Endereço', endereco), campo('Cidade', cidade), campo('Observação para o entregador', obs), campo('Anotação interna (o entregador não vê)', nota),
+    campo('Nome', nome), campo('Endereço', endereco), campo('Cidade', cidade), campo('Observação para o entregador', obs),
+    el('div.campo', el('label', 'Horário de recebimento (em branco: recebe a qualquer hora)'),
+      el('div.linha', { style: 'gap:6px' }, periodos[0][0], el('span.suave', 'às'), periodos[0][1], el('span.suave', 'e'), periodos[1][0], el('span.suave', 'às'), periodos[1][1]),
+      el('p.suave.pequeno', { style: 'margin-top:6px' }, 'A ordem das paradas evita chegar com o local fechado. O segundo período é para quem fecha no almoço.')),
+    campo('Anotação interna (o entregador não vê)', nota),
     el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, partida, 'As rotas saem daqui (ponto de partida)'),
     el('h3', { style: 'margin-bottom:8px' }, 'Ponto no mapa'),
     el('div.linha', { style: 'margin-bottom:8px' }, el('div.cresce', buscaTexto), buscar),
@@ -391,12 +407,23 @@ async function gavetaLocal(l, todos) {
 }
 
 // ── Rotas ───────────────────────────────────────────────────────────────────
+const SEM_POSICAO_MS = 5 * 60_000, ATRASO_MIN = 10;
+/** O que pede atenção numa rota: [texto, cor da etiqueta]. Vazio quando está tudo dentro do previsto. */
+function alertasDaRota(r) {
+  const a = [];
+  if (r.atraso_min >= ATRASO_MIN) a.push([`Atrasada ${tempoTexto(r.atraso_min * 60)}`, 'erro']);
+  if (r.fora_do_horario) a.push([plural(r.fora_do_horario, 'parada fora do horário', 'paradas fora do horário'), 'erro']);
+  if (r.estado === 'liberada' && r.ao_vivo && r.posicao_em && Date.now() - new Date(r.posicao_em).getTime() > SEM_POSICAO_MS) a.push([`Sem posição ${haQuanto(r.posicao_em)}`, 'alerta']);
+  if (r.estado === 'liberada' && !r.entregador_id) a.push(['Na rua sem entregador definido', 'alerta']);
+  return a;
+}
 const ESTADO_ROTA = { montando: ['Montando', ''], liberada: ['Na rua', 'marca'], concluida: ['Concluída', 'ok'] };
 
 async function telaRotas() {
   if (E.rota) return telaRota(E.rota);
   const rotas = await api(`/api/operacoes/${E.op}/rotas`);
   const geral = rotas.length ? await api(`/api/operacoes/${E.op}/rotas/mapa`) : null;
+  E.naRua = rotas.some((r) => r.estado === 'liberada');
   // cada rota com uma cor fixa (pela ordem em que foram criadas), igual no mapa e na lista
   const ids = rotas.map((r) => r.id).sort((a, b) => a - b);
   const cor = (id) => CORES_ROTA[ids.indexOf(id) % CORES_ROTA.length];
@@ -417,9 +444,11 @@ async function telaRotas() {
     rotas.length ? el('div.lista', rotas.map((r) => el('button.item', { onclick: () => abrir(r.id) },
       el('span.bolinha', { style: `background:${cor(r.id)}` }),
       el('div.corpo', el('div.titulo', `${r.nome} · ${dataBR(r.dia)}`),
-        el('div.sub', [r.entregador ?? 'Sem entregador', plural(r.paradas, 'parada', 'paradas'), `${r.entregues} de ${r.entregas} entregues`, kmTexto(r.metros), r.segundos != null ? `${tempoTexto(r.segundos)} dirigindo` : null, r.sem_sucesso ? plural(r.sem_sucesso, 'tentativa sem sucesso', 'tentativas sem sucesso') : null].filter(Boolean).join(' · ')),
+        el('div.sub', [r.entregador ?? 'Sem entregador', r.estado === 'montando' ? `sai às ${horaMin(r.saida_min)}` : null, plural(r.paradas, 'parada', 'paradas'), `${r.entregues} de ${r.entregas} entregues`, kmTexto(r.metros), r.segundos != null ? `${tempoTexto(r.segundos)} dirigindo` : null, r.sem_sucesso ? plural(r.sem_sucesso, 'tentativa sem sucesso', 'tentativas sem sucesso') : null].filter(Boolean).join(' · ')),
         r.estado === 'liberada' ? el('div', { style: 'margin-top:6px' }, el('div.barra', el('i', { style: `width:${r.entregas ? (100 * (r.entregas - r.faltam)) / r.entregas : 0}%` })),
-          el('div.sub', { style: 'margin-top:3px' }, r.posicao_em ? `Posição do entregador ${haQuanto(r.posicao_em)}` : 'Entregador ainda não compartilhou a posição')) : null),
+          el('div.sub', { style: 'margin-top:3px' }, [r.posicao_em ? `Posição do entregador ${haQuanto(r.posicao_em)}` : 'Entregador ainda não compartilhou a posição',
+            r.ao_vivo && r.termino_min != null ? `deve terminar às ${horaMin(r.termino_min)}` : null].filter(Boolean).join(' · '))) : null,
+        alertasDaRota(r).length ? el('div.linha', { style: 'gap:6px;margin-top:6px' }, alertasDaRota(r).map(([texto, cor]) => el('span.etiqueta.' + cor, texto))) : null),
       el('span.etiqueta' + (ESTADO_ROTA[r.estado][1] ? '.' + ESTADO_ROTA[r.estado][1] : ''), ESTADO_ROTA[r.estado][0]))))
       : el('div.lista', el('div.vazio', 'Nenhuma rota ainda. Uma rota reúne as entregas de alguns locais para um entregador fazer num dia.'))));
   if (E.nova) { E.nova = false; gavetaNovaRota(); }
@@ -492,16 +521,18 @@ const hojeLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6
 function gavetaDividir() {
   const dia = el('input', { type: 'date', value: hojeLocal() });
   const max = el('input', { type: 'number', min: 1, max: 500, value: 40, style: 'max-width:120px' });
+  const saida = el('input', { type: 'time', value: '08:00' });
   const incluir = el('input', { type: 'checkbox' });
   const montar = el('button.principal', { onclick: () => agir(montar, async () => {
-    const r = await api(`/api/operacoes/${E.op}/rotas/automaticas`, { metodo: 'POST', corpo: { dia: dia.value, max_entregas: Number(max.value), incluir_a_confirmar: incluir.checked } });
+    const r = await api(`/api/operacoes/${E.op}/rotas/automaticas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, max_entregas: Number(max.value), incluir_a_confirmar: incluir.checked } });
     fecharGaveta();
     recado(`${plural(r.rotas.length, 'rota montada', 'rotas montadas')}.${r.entregas_fora ? ` ${plural(r.entregas_fora, 'entrega ficou', 'entregas ficaram')} de fora por estar em local sem ponto no mapa.` : ''}`);
     irPara('rotas');
   }) }, 'Dividir em rotas');
   abrirGaveta('Dividir tudo em rotas', el('div',
     el('p.suave', { style: 'margin-bottom:14px' }, 'O sistema divide a cidade em regiões, monta uma rota por região com o tempo de carro entre os locais e deixa as paradas em ordem. As rotas saem com carga parecida. Depois você escolhe o entregador de cada uma e move o que quiser.'),
-    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Entregas por rota (no máximo)', max))),
+    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Saída às', saida))),
+    campo('Entregas por rota (no máximo)', max),
     el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, incluir, 'Incluir entregas com endereço ainda a confirmar'),
     el('p.suave.pequeno', { style: 'margin-bottom:14px' }, 'Locais sem ponto no mapa ficam de fora. Um prédio com mais entregas que o limite vira uma rota só dele.'),
     montar));
@@ -510,6 +541,7 @@ function gavetaDividir() {
 async function gavetaNovaRota() {
   const [locais, entregadores] = await Promise.all([api(`/api/operacoes/${E.op}/locais`), api('/api/entregadores')]);
   const dia = el('input', { type: 'date', value: hojeLocal() });
+  const saida = el('input', { type: 'time', value: '08:00' });
   const entregador = el('select', el('option', { value: '' }, 'Definir depois'), entregadores.map((g) => el('option', { value: g.id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
   entregador.addEventListener('change', () => agir(null, async () => {
     if (entregador.value !== 'novo') return;
@@ -542,13 +574,14 @@ async function gavetaNovaRota() {
   incluir.addEventListener('change', desenharLocais);
   const todosB = el('button.liso', { onclick: () => { const lista = locais.filter((l) => conta(l) > 0); const tudo = lista.every((l) => marcados.has(l.id)); lista.forEach((l) => (tudo ? marcados.delete(l.id) : marcados.add(l.id))); desenharLocais(); } }, 'Marcar todos');
   const montar = el('button.principal', { onclick: () => agir(montar, async () => {
-    const r = await api(`/api/operacoes/${E.op}/rotas`, { metodo: 'POST', corpo: { dia: dia.value, entregador_id: Number(entregador.value) || null, local_ids: [...marcados], incluir_a_confirmar: incluir.checked } });
+    const r = await api(`/api/operacoes/${E.op}/rotas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, entregador_id: Number(entregador.value) || null, local_ids: [...marcados], incluir_a_confirmar: incluir.checked } });
     fecharGaveta();
     recado(`Rota montada: ${plural(r.paradas, 'parada', 'paradas')}, ${plural(r.entregas, 'entrega', 'entregas')}.`);
     irPara('rotas', { rota: r.id });
   }) }, 'Montar rota');
   abrirGaveta('Nova rota', el('div',
-    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Entregador', entregador))),
+    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Saída às', saida))),
+    campo('Entregador', entregador),
     el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, incluir, 'Incluir entregas com endereço ainda a confirmar'),
     el('div.entre', { style: 'margin-bottom:8px' }, el('h3', 'Locais'), todosB),
     caixaLocais, el('div', { style: 'margin:10px 0 14px' }, total), montar));
@@ -609,6 +642,10 @@ async function telaRota(id) {
     return s;
   };
 
+  // hora de saída: muda aqui; a previsão de cada parada acompanha (com a rota na rua, vale a hora de agora)
+  const saida = el('input', { type: 'time', value: horaMin(r.saida_min), 'aria-label': 'Hora de saída', style: 'width:auto' });
+  saida.addEventListener('change', () => { const m = minDaHora(saida.value); if (m != null) aplicar({ saida_min: m }, saida, 'Hora de saída atualizada.'); });
+  const fora = r.paradas.filter((p) => p.fora_do_horario).length;
   const google = linksGoogle(r.paradas.filter((p) => p.lat != null || p.endereco), r.partida);
   tela.replaceChildren(el('div.pilha',
     el('div', el('button.liso', { onclick: () => { E.rota = null; telaRotas(); } }, '← Rotas')),
@@ -616,10 +653,12 @@ async function telaRota(id) {
       el('p.suave', [dataBR(r.dia), plural(r.paradas.length, 'parada', 'paradas'), `${feitas} de ${entregas.length} entregues`,
         r.km ? `${r.trajeto_fonte === 'ruas' ? '' : 'cerca de '}${String(r.km).replace('.', ',')} km` : null,
         r.minutos ? `${tempoTexto(r.minutos * 60)} dirigindo` : null].filter(Boolean).join(' · ')),
-      r.previsao_total_s ? el('p.suave.pequeno', r.estado === 'liberada' ? `Previsão de término: ${horaDaqui(r.previsao_total_s)}, contando o tempo em cada parada.` : `Previsão: ${tempoTexto(r.previsao_total_s)} do começo ao fim, contando o tempo em cada parada.`) : null,
+      r.previsao_total_s ? el('p.suave.pequeno', r.ao_vivo ? `Previsão de término: ${horaMin(r.termino_min)}, contando o tempo em cada parada.`
+        : `Previsão: sai às ${horaMin(r.saida_min)} e termina às ${horaMin(r.termino_min)} (${tempoTexto(r.previsao_total_s)}), contando o tempo em cada parada.`) : null,
+      r.atraso_min >= ATRASO_MIN ? el('p.pequeno', { style: 'color:var(--erro);font-weight:600' }, `Atrasada ${tempoTexto(r.atraso_min * 60)} em relação ao plano (saída às ${horaMin(r.saida_min)}).`) : null,
       r.estado === 'liberada' ? el('p.suave.pequeno', { id: 'posicao-texto' }, r.posicao ? `Entregador no mapa, posição ${haQuanto(r.posicao.em)}.` : 'O entregador ainda não compartilhou a posição.') : null),
       el('span.etiqueta' + (cor ? '.' + cor : ''), txt)),
-    el('div.linha', entregador, bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
+    el('div.linha', entregador, r.ao_vivo || r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Saída às', saida), bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
       el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho'),
       el('button.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
         if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;
@@ -629,6 +668,7 @@ async function telaRota(id) {
     r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
     semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
     r.partida ? null : el('p.aviso', 'Sem ponto de partida definido: a ordem começa pela primeira parada. Marque o local de saída em Locais.'),
+    fora ? el('p.aviso.erro', `Pela previsão, ${plural(fora, 'parada é alcançada', 'paradas são alcançadas')} com o local já fechado. "Menor caminho" refaz a ordem pelo horário; se não resolver, antecipe a saída ou passe a parada para outra rota.`) : null,
     caixaMapa,
     el('div.entre',
       el('div.legenda', el('span', el('i', { style: 'background:#16202c' }), 'Saída'), el('span', el('i', { style: 'background:#1d4f91' }), 'A entregar'), el('span', el('i', { style: 'background:#1a7f4b' }), 'Concluída'),
@@ -639,7 +679,10 @@ async function telaRota(id) {
       el('header', el('span.ordem', i + 1),
         el('div', { style: 'flex:1;min-width:0' }, el('h3', p.nome), el('p.suave.pequeno', [p.endereco, p.cidade, p.observacao].filter(Boolean).join(' · ')),
           el('div.linha', { style: 'gap:6px;margin-top:2px' },
-            p.previsao_s != null ? el('span.etiqueta.marca', r.estado === 'liberada' ? `Chegada prevista ${horaDaqui(p.previsao_s)}` : `${tempoTexto(p.previsao_s)} depois da saída`) : null,
+            p.chegada_min != null ? el('span.etiqueta.marca', `Chegada prevista ${horaMin(p.chegada_min)}`) : null,
+            p.horarios?.length ? el('span.etiqueta', `Recebe ${horariosTexto(p.horarios)}`) : null,
+            p.fora_do_horario ? el('span.etiqueta.erro', 'Chega com o local fechado') : null,
+            p.espera_s >= 120 ? el('span.etiqueta.alerta', `Espera ${tempoTexto(p.espera_s)} até abrir`) : null,
             p.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : p.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null)),
         el('div.linha', { style: 'gap:4px' }, seletorMover(p),
           el('button.liso', { disabled: i === 0, onclick: () => mover(i, -1), 'aria-label': 'Subir parada' }, '↑'),
@@ -731,6 +774,11 @@ function ligarAoVivo() {
     espera = setTimeout(desenhar, 500);
   };
 }
+
+setInterval(() => {
+    if (!E.naRua || document.hidden || gavetaRaiz.children.length) return;
+    if (E.aba === 'inicio' || (E.aba === 'rotas' && !E.rota)) desenhar();
+  }, 60_000);
 
 // ── partida ─────────────────────────────────────────────────────────────────
 agir(null, async () => {

@@ -29,7 +29,7 @@
   <main id="tela"><p class="suave">Carregando...</p></main>
   <script src="/assets/leaflet/leaflet.js"></script>
   <script type="module">
-    import { api, el, horaDaqui, horaBR, haQuanto, plural, DESFECHOS } from '/assets/comum.js';
+    import { api, el, horaDaqui, horaMin, horaBR, haQuanto, plural, DESFECHOS } from '/assets/comum.js';
     const codigo = location.pathname.split('/a/')[1];
     const tela = document.getElementById('tela');
     const L = window.L;
@@ -57,7 +57,7 @@
           ? el('div.cartao.pilha', el('p.suave', 'Entregue'), el('div.destaque-hora', horaBR(d.entregue_em).split(' ')[1] ?? ''), el('p', `Recebido por ${d.recebido_por} em ${horaBR(d.entregue_em).split(' ')[0]}.`))
           : d.a_caminho
             ? el('div.cartao.pilha', el('p.suave', d.previsao_s != null ? 'Chegada prevista' : 'A caminho'),
-                d.previsao_s != null ? el('div.destaque-hora', horaDaqui(d.previsao_s)) : null,
+                d.previsao_s != null ? el('div.destaque-hora', d.chegada_min != null ? horaMin(d.chegada_min) : horaDaqui(d.previsao_s)) : null,
                 el('p', [d.entregador ? `${d.entregador} está fazendo a rota` : 'O entregador está na rua', d.paradas_antes ? `${plural(d.paradas_antes, 'parada', 'paradas')} antes da sua` : 'a sua é a próxima parada'].join(' · ') + '.'),
                 d.previsao_s != null ? el('p.suave.pequeno', 'A previsão muda conforme a rota anda.') : null)
             : el('div.cartao.pilha', el('h1', d.estado === 'em_rota' ? 'Sua entrega sai em breve' : 'Sua entrega está sendo preparada'), tentativa ? el('p.aviso', tentativa) : el('p.suave', 'Avisamos por aqui quando o entregador sair.'));

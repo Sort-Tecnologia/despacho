@@ -1,6 +1,6 @@
 // Regras do Despacho. Toda função recebe `q` (consulta já dentro da transação da conta).
 import { chave } from './texto.js';
-import { otimizar, dividir, estimarKm, pontosDaMatriz, distanciaKm } from './otimizar.js';
+import { otimizar, dividir, estimarKm, pontosDaMatriz, distanciaKm, encaixar, SEGUNDOS_POR_METRO } from './otimizar.js';
 import * as ruas from './ruas.js';
 
 export class Recusa extends Error {
@@ -164,7 +164,7 @@ export async function resumoOperacao(q, operacaoId) {
 /** Locais com o que há para entregar em cada um, nesta operação. */
 export async function listarLocais(q, operacaoId) {
   return q(
-    `SELECT l.id, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.nota, l.partida, l.ponto_aproximado,
+    `SELECT l.id, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.nota, l.partida, l.ponto_aproximado, l.horarios,
             count(e.id) FILTER (WHERE e.estado = 'pendente') AS pendentes,
             count(e.id) FILTER (WHERE e.estado = 'pendente' AND en.estado = 'confirmado') AS prontas,
             count(e.id) FILTER (WHERE e.estado = 'pendente' AND en.estado IS DISTINCT FROM 'confirmado') AS a_confirmar,
@@ -176,6 +176,21 @@ export async function listarLocais(q, operacaoId) {
       GROUP BY l.id
       ORDER BY l.partida DESC, count(e.id) FILTER (WHERE e.estado = 'pendente') DESC, l.nome`, [operacaoId ?? 0]);
 }
+
+/** Períodos em que o local recebe: até dois, em minutos desde a meia-noite, em ordem e sem se sobrepor. */
+function lerHorarios(v) {
+  if (v == null || v === '') return [];
+  exigir(Array.isArray(v) && v.length <= 2, 'Informe até dois períodos de recebimento.');
+  const h = v.map((par) => {
+    exigir(Array.isArray(par) && par.length === 2, 'Horário de recebimento inválido.');
+    const [a, b] = par.map(Number);
+    exigir(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b <= 1440 && a < b, 'Horário de recebimento inválido: o fim precisa ser depois do começo.');
+    return [a, b];
+  }).sort((x, y) => x[0] - y[0]);
+  exigir(h.length < 2 || h[0][1] <= h[1][0], 'Os dois períodos de recebimento se sobrepõem.');
+  return h;
+}
+const emSegundos = (horarios) => (Array.isArray(horarios) ? horarios.map(([a, b]) => [a * 60, b * 60]) : []);
 
 export async function salvarLocal(q, id, d) {
   const atual = id ? await q.um('SELECT * FROM locais WHERE id = $1', [id]) : null;
@@ -193,11 +208,12 @@ export async function salvarLocal(q, id, d) {
   const partida = d.partida === undefined ? atual?.partida ?? false : !!d.partida;
   // sem ponto não há o que ser aproximado
   const aproximado = lat == null ? false : d.ponto_aproximado === undefined ? atual?.ponto_aproximado ?? false : !!d.ponto_aproximado;
+  const horarios = JSON.stringify(d.horarios === undefined ? atual?.horarios ?? [] : lerHorarios(d.horarios));
   if (id) {
-    await q('UPDATE locais SET nome=$1, chave=$2, endereco=$3, cidade=$4, lat=$5, lng=$6, observacao=$7, nota=$8, partida=$9, ponto_aproximado=$10 WHERE id=$11', [...campos, partida, aproximado, id]);
+    await q('UPDATE locais SET nome=$1, chave=$2, endereco=$3, cidade=$4, lat=$5, lng=$6, observacao=$7, nota=$8, partida=$9, ponto_aproximado=$10, horarios=$11 WHERE id=$12', [...campos, partida, aproximado, horarios, id]);
     return id;
   }
-  return (await q.um('INSERT INTO locais (nome, chave, endereco, cidade, lat, lng, observacao, nota, partida, ponto_aproximado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id', [...campos, partida, aproximado])).id;
+  return (await q.um('INSERT INTO locais (nome, chave, endereco, cidade, lat, lng, observacao, nota, partida, ponto_aproximado, horarios) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id', [...campos, partida, aproximado, horarios])).id;
 }
 
 /** Junta o local `origem` no `destino` (o mesmo prédio cadastrado com dois nomes). */
@@ -367,6 +383,23 @@ export async function registrarPosicao(q, rotaId, d) {
   return { lat, lng, precisao, em: r.posicao_em };
 }
 
+const FUSO = process.env.DESPACHO_FUSO || 'America/Fortaleza';
+/** Dia e hora de agora no fuso da operação: { dia: 'AAAA-MM-DD', segundos desde a meia-noite }. */
+function agoraNoFuso() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { dia: `${p.year}-${p.month}-${p.day}`, segundos: Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second) };
+}
+/**
+ * De que hora a rota é contada: de agora, quando ela já está na rua no dia dela (ou depois); da hora de saída
+ * marcada, enquanto está sendo montada ou foi liberada de véspera.
+ */
+function relogioDaRota(rota) {
+  const agora = agoraNoFuso();
+  const aoVivo = rota.estado === 'liberada' && String(rota.dia) <= agora.dia;
+  return { segundos: aoVivo ? agora.segundos : rota.saida_min * 60, aoVivo, hoje: String(rota.dia) === agora.dia };
+}
+const tempoNaParada = (entregas) => ATENDIMENTO.porParada + ATENDIMENTO.porEntrega * entregas;
+
 const partidaAtual = (q) => q.um('SELECT id, nome, lat, lng FROM locais WHERE partida AND lat IS NOT NULL LIMIT 1');
 
 /** Tempo de carro entre a partida e as paradas, pelo serviço de ruas. null quando ele não responde (vale linha reta). */
@@ -382,14 +415,27 @@ async function atualizarTrajeto(q, rotaId) {
   // pernas: segundos até cada parada com ponto. Sem partida, a primeira parada é o começo (zero).
   const pernas = t ? (partida ? t.pernas : [0, ...t.pernas]) : null;
   if (t) await q("UPDATE rotas SET trajeto = $1, metros = $2, segundos = $3, pernas = $4, trajeto_fonte = 'ruas' WHERE id = $5", [JSON.stringify(t.linha), t.metros, t.segundos, JSON.stringify(pernas), rotaId]);
-  else await q("UPDATE rotas SET trajeto = NULL, metros = NULL, segundos = NULL, pernas = NULL, trajeto_fonte = 'reta' WHERE id = $1", [rotaId]);
+  else {
+    // sem o serviço de ruas a previsão não some: o tempo de cada trecho é estimado pela linha reta
+    const pts = pontosDaMatriz(paradas, partida);
+    const estimadas = pts.slice(1).map((p, i) => Math.round(distanciaKm(pts[i], p) * 1000 * SEGUNDOS_POR_METRO));
+    await q("UPDATE rotas SET trajeto = NULL, metros = NULL, segundos = NULL, pernas = $1, trajeto_fonte = 'reta' WHERE id = $2", [JSON.stringify(partida ? estimadas : [0, ...estimadas]), rotaId]);
+  }
 }
 
-/** Põe as paradas na melhor ordem (tempo de carro quando há serviço de ruas) e refaz o trajeto. */
+/**
+ * Põe as paradas na melhor ordem (tempo de carro quando há serviço de ruas) e refaz o trajeto. Quando algum local
+ * tem horário de recebimento, a ordem é feita pelo relógio: sai na hora da rota, conta o tempo parado em cada
+ * lugar e evita chegar com o local fechado, mesmo que o caminho fique mais longo.
+ */
 async function ordenar(q, rotaId) {
-  const paradas = await q('SELECT p.local_id AS id, l.lat, l.lng FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem', [rotaId]);
+  const rota = await q.um('SELECT estado, dia, saida_min FROM rotas WHERE id = $1', [rotaId]);
+  const paradas = (await q(
+    `SELECT p.local_id AS id, l.lat, l.lng, l.horarios,
+            (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga
+       FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId])).map((p) => ({ ...p, janelas: emSegundos(p.horarios) }));
   const partida = await partidaAtual(q);
-  const r = otimizar(paradas, partida, await custos(paradas, partida));
+  const r = otimizar(paradas, partida, await custos(paradas, partida), { saida: relogioDaRota(rota).segundos, servico: (p) => tempoNaParada(p.carga) });
   for (const [i, localId] of r.ordem.entries()) await q('UPDATE paradas SET ordem = $1 WHERE rota_id = $2 AND local_id = $3', [i + 1, rotaId, localId]);
   await atualizarTrajeto(q, rotaId);
   return r;
@@ -401,6 +447,14 @@ const renumerar = (q, rotaId) => q('UPDATE paradas p SET ordem = x.n FROM (SELEC
  * Monta a rota com as entregas pendentes dos locais escolhidos e já deixa as paradas em ordem.
  * `d.ordem_pronta` (lista de locais já em ordem de visita) pula a otimização: é o que a divisão automática usa.
  */
+/** Hora de saída em minutos desde a meia-noite; sem valor, 8h. */
+function lerSaida(v) {
+  if (v == null || v === '') return 480;
+  const n = Number(v);
+  exigir(Number.isInteger(n) && n >= 0 && n <= 1439, 'Hora de saída inválida.');
+  return n;
+}
+
 export async function criarRota(q, operacaoId, d) {
   const locais = [...new Set((d.local_ids ?? []).map(Number).filter(Number.isFinite))];
   exigir(locais.length, 'Escolha pelo menos um local.');
@@ -409,8 +463,8 @@ export async function criarRota(q, operacaoId, d) {
   // número seguinte ao maior "Rota N" que existe: desfazer uma rota do meio não repete nome
   const nomes = await q('SELECT nome FROM rotas WHERE operacao_id = $1', [operacaoId]);
   const numero = Math.max(0, ...nomes.map((r) => Number(/^Rota (\d+)$/.exec(r.nome)?.[1] ?? 0))) + 1;
-  const rota = await q.um('INSERT INTO rotas (operacao_id, nome, dia, entregador_id) VALUES ($1, $2, $3, $4) RETURNING id',
-    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id || null]);
+  const rota = await q.um('INSERT INTO rotas (operacao_id, nome, dia, entregador_id, saida_min) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id || null, lerSaida(d.saida_min)]);
   const pegas = await q(
     `UPDATE entregas e SET estado = 'em_rota', rota_id = $1
       WHERE e.operacao_id = $2 AND e.estado = 'pendente' AND e.local_id = ANY($3::bigint[])
@@ -421,7 +475,9 @@ export async function criarRota(q, operacaoId, d) {
   const sequencia = (Array.isArray(d.ordem_pronta) ? d.ordem_pronta.map(Number) : locais).filter((id) => comEntrega.has(id));
   for (const [i, localId] of sequencia.entries()) await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [rota.id, localId, i + 1]);
   let semPonto = 0;
-  if (Array.isArray(d.ordem_pronta)) await atualizarTrajeto(q, rota.id);
+  // a divisão automática entrega a ordem pronta pelo menor caminho; se algum local da rota tem horário, a ordem é refeita pelo relógio
+  const temHorario = await q.um("SELECT 1 FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 AND l.horarios <> '[]'::jsonb LIMIT 1", [rota.id]);
+  if (Array.isArray(d.ordem_pronta) && !temHorario) await atualizarTrajeto(q, rota.id);
   else semPonto = (await ordenar(q, rota.id)).semPonto.length;
   const pronta = await detalheRota(q, rota.id);
   return { id: rota.id, nome: pronta.nome, entregas: pegas.length, paradas: sequencia.length, km: pronta.km, minutos: pronta.minutos, sem_ponto: semPonto };
@@ -446,13 +502,13 @@ export async function criarRotasAutomaticas(q, operacaoId, d) {
   const partida = await partidaAtual(q);
   const { grupos } = dividir(locais, partida, max, await custos(locais, partida));
   const rotas = [];
-  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, local_ids: g, ordem_pronta: g, incluir_a_confirmar: d.incluir_a_confirmar, entregador_id: null }));
+  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, saida_min: d.saida_min, local_ids: g, ordem_pronta: g, incluir_a_confirmar: d.incluir_a_confirmar, entregador_id: null }));
   return { rotas, locais_sem_ponto: semPonto.length, entregas_fora: semPonto.reduce((s, l) => s + l.carga, 0) };
 }
 
 export async function listarRotas(q, operacaoId) {
-  return q(
-    `SELECT r.id, r.nome, r.dia, r.estado, r.entregador_id, g.nome AS entregador, r.metros, r.segundos, r.iniciada_em, r.posicao_em,
+  const rotas = await q(
+    `SELECT r.id, r.nome, r.dia, r.estado, r.entregador_id, g.nome AS entregador, r.metros, r.segundos, r.iniciada_em, r.posicao_em, r.saida_min,
             (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
             count(e.id) AS entregas,
             count(e.id) FILTER (WHERE e.estado = 'entregue') AS entregues,
@@ -463,6 +519,15 @@ export async function listarRotas(q, operacaoId) {
        LEFT JOIN entregas e ON e.rota_id = r.id
       WHERE r.operacao_id = $1
       GROUP BY r.id, g.nome ORDER BY r.dia DESC, r.id DESC`, [operacaoId]);
+  // o que pede atenção em cada rota aberta: atraso contra o plano, paradas alcançadas com o local fechado e a
+  // hora em que deve terminar
+  for (const r of rotas) {
+    Object.assign(r, { ao_vivo: false, atraso_min: null, termino_min: null, fora_do_horario: 0 });
+    if (r.estado === 'concluida') continue;
+    const d = await detalheRota(q, r.id);
+    Object.assign(r, { ao_vivo: d.ao_vivo, atraso_min: d.atraso_min, termino_min: d.termino_min, fora_do_horario: d.paradas.filter((p) => p.fora_do_horario).length });
+  }
+  return rotas;
 }
 
 /** Todas as rotas da operação com as paradas em ordem, a coordenada de cada uma e o trajeto, para o mapa geral. */
@@ -484,12 +549,12 @@ export async function mapaRotas(q, operacaoId) {
 export async function detalheRota(q, rotaId) {
   const rota = await q.um(
     `SELECT r.id, r.nome, r.dia, r.estado, r.operacao_id, r.entregador_id, g.nome AS entregador, o.nome AS operacao,
-            r.trajeto, r.metros, r.segundos, r.trajeto_fonte, r.pernas, r.iniciada_em,
+            r.trajeto, r.metros, r.segundos, r.trajeto_fonte, r.pernas, r.iniciada_em, r.saida_min,
             r.posicao_lat, r.posicao_lng, r.posicao_precisao, r.posicao_em
        FROM rotas r JOIN operacoes o ON o.id = r.operacao_id LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1`, [rotaId]);
   exigir(rota, 'Rota não encontrada.', 404);
   const paradas = await q(
-    `SELECT p.local_id, p.ordem, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.ponto_aproximado
+    `SELECT p.local_id, p.ordem, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.ponto_aproximado, l.horarios
        FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId]);
   const entregas = await q(
     `SELECT e.id, e.local_id, e.estado, e.desfecho, e.complemento, e.quantidade, e.descricao, e.recebido_por, e.observacao, e.entregue_em,
@@ -511,22 +576,37 @@ export async function detalheRota(q, rotaId) {
   const km = rota.metros != null ? Math.round(rota.metros / 100) / 10 : estimarKm(paradas, partida);
   const minutos = rota.segundos != null ? Math.max(1, Math.round(rota.segundos / 60)) : null;
 
-  // Previsão: segundos até chegar em cada parada que ainda falta, somando a direção de cada trecho e o tempo
-  // parado nas anteriores. Conta a partir de agora (rota em andamento) ou da saída (rota ainda não liberada).
+  // Previsão: a rota percorrida no relógio. Conta a partir de agora (rota na rua) ou da hora de saída (rota ainda
+  // sendo montada, ou liberada de véspera): direção de cada trecho, espera quando chega antes de o local abrir e
+  // o tempo parado em cada parada. `previsao_s` = segundos até chegar; `chegada_min` = a hora no relógio.
   const pernas = Array.isArray(rota.pernas) ? rota.pernas : null;
-  let decorrido = 0, comPonto = 0;
+  const relogio = relogioDaRota(rota);
+  let t = relogio.segundos, comPonto = 0;
   for (const p of paradas) {
     const perna = p.lat != null ? pernas?.[comPonto++] ?? 0 : 0;
     const aFazer = p.entregas.filter((e) => e.estado === 'em_rota').length;
-    if (!aFazer || !pernas) { p.previsao_s = null; continue; }
-    decorrido += perna;
-    p.previsao_s = decorrido;
-    decorrido += ATENDIMENTO.porParada + ATENDIMENTO.porEntrega * aFazer;
+    Object.assign(p, { previsao_s: null, chegada_min: null, espera_s: 0, fora_do_horario: false });
+    if (!aFazer || !pernas) continue;
+    t += perna;
+    const e = encaixar(t, emSegundos(p.horarios));
+    Object.assign(p, { previsao_s: t - relogio.segundos, chegada_min: Math.round(t / 60) % 1440, espera_s: e.espera, fora_do_horario: e.fora });
+    t = e.inicio + tempoNaParada(aFazer);
   }
+  const decorrido = t - relogio.segundos;
+  // O plano: a rota inteira (o que já foi feito também) contada da hora de saída marcada. Com a rota na rua no
+  // dia dela, a diferença entre o término previsto agora e o término do plano é o atraso.
+  let plano = rota.saida_min * 60, k = 0;
+  for (const p of paradas) {
+    plano += p.lat != null ? pernas?.[k++] ?? 0 : 0;
+    plano = encaixar(plano, emSegundos(p.horarios)).inicio + tempoNaParada(p.entregas.length + p.tentativas.length);
+  }
+  const falta = paradas.some((p) => p.entregas.some((e) => e.estado === 'em_rota'));
+  const atraso = pernas && relogio.aoVivo && relogio.hoje && falta ? Math.round((t - plano) / 60) : null;
   const posicao = rota.estado === 'liberada' && rota.posicao_lat != null
     ? { lat: rota.posicao_lat, lng: rota.posicao_lng, precisao: rota.posicao_precisao, em: rota.posicao_em } : null;
   const { pernas: _p, posicao_lat: _a, posicao_lng: _b, posicao_precisao: _c, posicao_em: _d, ...limpa } = rota;
-  return { ...limpa, partida: partida ?? null, paradas, km, minutos, posicao, previsao_total_s: pernas && decorrido ? decorrido : null };
+  return { ...limpa, partida: partida ?? null, paradas, km, minutos, posicao, ao_vivo: relogio.aoVivo, atraso_min: atraso,
+    previsao_total_s: pernas && decorrido ? decorrido : null, termino_min: pernas && decorrido ? Math.round(t / 60) % 1440 : null };
 }
 
 export async function editarRota(q, rotaId, d) {
@@ -546,6 +626,7 @@ export async function editarRota(q, rotaId, d) {
   }
   if (d.nome) await q('UPDATE rotas SET nome = $1 WHERE id = $2', [String(d.nome).trim().slice(0, 80), rotaId]);
   if (d.dia) { exigir(/^\d{4}-\d{2}-\d{2}$/.test(d.dia), 'Dia inválido.'); await q('UPDATE rotas SET dia = $1 WHERE id = $2', [d.dia, rotaId]); }
+  if (d.saida_min !== undefined) await q('UPDATE rotas SET saida_min = $1 WHERE id = $2', [lerSaida(d.saida_min), rotaId]);
   if (d.estado === 'liberada') await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'montando'", [rotaId]);
 }
 
@@ -733,7 +814,7 @@ export async function acompanhar(q, entregaId) {
     nome: e.nome, descricao: e.descricao, quantidade: e.quantidade, local: e.local, complemento: e.complemento,
     estado: e.estado, desfecho: e.desfecho, tentativas: e.tentativas, recebido_por: e.recebido_por, entregue_em: e.entregue_em,
     destino: e.lat != null && !e.ponto_aproximado ? { lat: e.lat, lng: e.lng } : null,
-    a_caminho: false, previsao_s: null, paradas_antes: null, entregador: null, posicao: null,
+    a_caminho: false, previsao_s: null, chegada_min: null, paradas_antes: null, entregador: null, posicao: null,
   };
   if (e.estado === 'em_rota' && e.rota_id) {
     const rota = await detalheRota(q, e.rota_id);
@@ -741,6 +822,7 @@ export async function acompanhar(q, entregaId) {
       const i = rota.paradas.findIndex((p) => p.local_id === e.local_id);
       r.a_caminho = true;
       r.previsao_s = rota.paradas[i]?.previsao_s ?? null;
+      r.chegada_min = rota.paradas[i]?.chegada_min ?? null;
       r.paradas_antes = rota.paradas.slice(0, Math.max(0, i)).filter((p) => p.entregas.some((x) => x.estado === 'em_rota')).length;
       r.entregador = rota.entregador ? rota.entregador.trim().split(/\s+/)[0] : null;
       r.posicao = rota.posicao ? { lat: rota.posicao.lat, lng: rota.posicao.lng, em: rota.posicao.em } : null;

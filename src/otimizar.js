@@ -56,42 +56,106 @@ export function melhorOrdem(nos, custo, inicio = null) {
     atual = resto.splice(melhor, 1)[0];
     ordem.push(atual);
   }
-  let total = custoDoCaminho(custo, ordem, inicio);
-  for (let volta = 0, mudou = ordem.length > 2; mudou && volta < 60; volta++) {
+  return refinar(ordem, (o) => custoDoCaminho(custo, o, inicio));
+}
+
+/** Busca local: inverte trechos e muda um nó de lugar enquanto o valor da ordem diminuir. */
+function refinar(ordem, valor) {
+  let total = valor(ordem);
+  for (let volta = 0, mudou = ordem.length > 1; mudou && volta < 60; volta++) {
     mudou = false;
     for (let i = 0; i < ordem.length - 1; i++) for (let j = i + 1; j < ordem.length; j++) {
       const t = [...ordem.slice(0, i), ...ordem.slice(i, j + 1).reverse(), ...ordem.slice(j + 1)];
-      const c = custoDoCaminho(custo, t, inicio);
+      const c = valor(t);
       if (c + 1e-9 < total) { ordem = t; total = c; mudou = true; }
     }
     for (let i = 0; i < ordem.length; i++) for (let j = 0; j < ordem.length; j++) {
       if (i === j) continue;
       const t = [...ordem];
       t.splice(j, 0, t.splice(i, 1)[0]);
-      const c = custoDoCaminho(custo, t, inicio);
+      const c = valor(t);
       if (c + 1e-9 < total) { ordem = t; total = c; mudou = true; }
     }
   }
   return { ordem, custo: total };
 }
 
-function preparar(paradas, partida, matriz) {
-  const pontos = pontosDaMatriz(paradas, partida);
-  const custo = matriz?.length === pontos.length ? matriz : matrizReta(pontos);
-  const inicio = temPonto(partida) ? 0 : null;
-  const comPonto = paradas.filter(temPonto);
-  return { custo, inicio, comPonto, deslocamento: inicio == null ? 0 : 1, semPonto: paradas.filter((p) => !temPonto(p)) };
+// ── Horário de recebimento ──────────────────────────────────────────────────
+// Sem serviço de ruas a matriz vem em metros de linha reta; para simular o relógio ela vira tempo, supondo
+// 25 km/h de média na cidade e o mesmo fator de rua da estimativa de quilômetros.
+export const SEGUNDOS_POR_METRO = FATOR_RUA / (25 / 3.6);
+
+/**
+ * Onde uma chegada cai nos períodos em que o local recebe. `janelas` = [[abre, fecha], ...] em ordem, em segundos
+ * desde a meia-noite, como `chegada`. Sem janelas, o local recebe a qualquer hora.
+ *   dentro de um período                 começa na hora
+ *   antes de um período (ou no intervalo) espera abrir
+ *   depois do último                      fora do horário (atraso = quanto passou do fechamento)
+ */
+export function encaixar(chegada, janelas) {
+  if (!janelas?.length) return { inicio: chegada, espera: 0, atraso: 0, fora: false };
+  for (const [abre, fecha] of janelas) {
+    if (chegada <= fecha) { const inicio = Math.max(chegada, abre); return { inicio, espera: inicio - chegada, atraso: 0, fora: false }; }
+  }
+  return { inicio: chegada, espera: 0, atraso: chegada - janelas.at(-1)[1], fora: true };
 }
 
 /**
- * @param paradas  [{ id, lat, lng }]
+ * Percorre a ordem no relógio: sai às `saida`, dirige (custo em segundos), espera abrir quando chega cedo e fica
+ * `servico` segundos em cada parada. `dados[n]` = { janelas, servico } de cada nó.
+ * `valor` é o que a busca minimiza: a duração da rota (direção + espera), com um peso que faz qualquer parada
+ * fora do horário custar mais que qualquer volta para evitá-la.
+ */
+export function simular(ordem, custo, inicio, saida, dados) {
+  let t = saida, anterior = inicio, espera = 0, atraso = 0, fora = 0;
+  for (const n of ordem) {
+    if (anterior != null) t += custo[anterior][n];
+    const e = encaixar(t, dados[n]?.janelas);
+    espera += e.espera; atraso += e.atraso; if (e.fora) fora++;
+    t = e.inicio + (dados[n]?.servico ?? 0);
+    anterior = n;
+  }
+  return { fim: t, espera, atraso, fora, valor: (t - saida) + fora * 1e7 + atraso * 20 };
+}
+
+/**
+ * Como `melhorOrdem`, mas contando o horário de cada parada. Parte de duas ordens (a de menor caminho e a de
+ * quem fecha mais cedo primeiro), refina as duas pelo relógio e fica com a melhor.
+ */
+export function melhorOrdemComHorario(nos, custo, inicio, saida, dados) {
+  const valor = (o) => simular(o, custo, inicio, saida, dados).valor;
+  const curta = melhorOrdem(nos, custo, inicio).ordem;
+  const fecha = (n) => dados[n]?.janelas?.at(-1)?.[1] ?? Infinity;
+  const porFechamento = [...curta].sort((a, b) => fecha(a) - fecha(b)); // quem não tem horário fica no fim, na ordem do caminho
+  return [refinar(curta, valor), refinar(porFechamento, valor)].reduce((m, c) => (c.custo < m.custo ? c : m));
+}
+
+function preparar(paradas, partida, matriz) {
+  const pontos = pontosDaMatriz(paradas, partida);
+  const reta = matriz?.length !== pontos.length; // sem matriz do serviço de ruas: metros em linha reta
+  const custo = reta ? matrizReta(pontos) : matriz;
+  const inicio = temPonto(partida) ? 0 : null;
+  const comPonto = paradas.filter(temPonto);
+  return { custo, inicio, comPonto, deslocamento: inicio == null ? 0 : 1, semPonto: paradas.filter((p) => !temPonto(p)), reta };
+}
+
+/**
+ * @param paradas  [{ id, lat, lng, janelas? }]  janelas = [[abre, fecha], ...] em segundos desde a meia-noite
  * @param partida  { lat, lng } de onde a rota sai (opcional)
- * @param matriz   custos entre os pontos de `pontosDaMatriz(paradas, partida)` (opcional)
+ * @param matriz   custos entre os pontos de `pontosDaMatriz(paradas, partida)` (opcional; segundos de carro)
+ * @param horario  { saida, servico(parada) } em segundos: liga a ordem pelo relógio quando alguma parada tem horário
  * @returns { ordem: [id...], km, semPonto: [id...] }  km = estimativa em linha reta, sem a volta
  */
-export function otimizar(paradas, partida = null, matriz = null) {
-  const { custo, inicio, comPonto, deslocamento, semPonto } = preparar(paradas, partida, matriz);
-  const { ordem } = melhorOrdem(comPonto.map((_, i) => i + deslocamento), custo, inicio);
+export function otimizar(paradas, partida = null, matriz = null, horario = null) {
+  const { custo, inicio, comPonto, deslocamento, semPonto, reta } = preparar(paradas, partida, matriz);
+  const nos = comPonto.map((_, i) => i + deslocamento);
+  let ordem;
+  if (horario && comPonto.some((p) => p.janelas?.length)) {
+    const tempo = reta ? custo.map((l) => l.map((m) => m * SEGUNDOS_POR_METRO)) : custo;
+    const dados = [];
+    comPonto.forEach((p, i) => { dados[i + deslocamento] = { janelas: p.janelas ?? [], servico: horario.servico?.(p) ?? 0 }; });
+    ordem = melhorOrdemComHorario(nos, tempo, inicio, horario.saida, dados).ordem;
+  } else ordem = melhorOrdem(nos, custo, inicio).ordem;
   const emOrdem = ordem.map((i) => comPonto[i - deslocamento]);
   return { ordem: [...emOrdem, ...semPonto].map((p) => p.id), km: estimarKm(emOrdem, partida), semPonto: semPonto.map((p) => p.id) };
 }

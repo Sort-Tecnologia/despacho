@@ -30,18 +30,19 @@
     <tbody id="corpo"></tbody>
   </table>
   <script type="module">
-    import { api, el, dataBR, plural } from '/assets/comum.js';
+    import { api, el, dataBR, plural, horaMin, horariosTexto } from '/assets/comum.js';
     const id = location.pathname.split('/')[2];
     const r = await api(`/api/rotas/${id}`);
     const entregas = r.paradas.flatMap((p) => p.entregas);
     document.title = `${r.nome} · ${dataBR(r.dia)}`;
     document.getElementById('titulo').textContent = `${r.operacao} · ${r.nome}`;
     document.getElementById('sub').textContent = [dataBR(r.dia), r.entregador && `Entregador: ${r.entregador}`, plural(r.paradas.length, 'parada', 'paradas'), plural(entregas.length, 'entrega', 'entregas'),
-      r.km && `${String(r.km).replace('.', ',')} km`, r.minutos && `${r.minutos} min dirigindo`, r.partida && `Saída: ${r.partida.nome}`].filter(Boolean).join(' · ');
+      r.km && `${String(r.km).replace('.', ',')} km`, r.minutos && `${r.minutos} min dirigindo`, r.partida && `Saída: ${r.partida.nome}`, r.saida_min != null && `às ${horaMin(r.saida_min)}`].filter(Boolean).join(' · ');
     const corpo = document.getElementById('corpo');
     let n = 0;
     r.paradas.forEach((p, i) => {
-      corpo.append(el('tr.parada', el('td', { colspan: 6 }, `${i + 1}. ${p.nome}`, [p.endereco, p.cidade, p.observacao].filter(Boolean).length ? ` · ${[p.endereco, p.cidade, p.observacao].filter(Boolean).join(' · ')}` : '')));
+      const detalhes = [p.endereco, p.cidade, p.horarios?.length ? `recebe ${horariosTexto(p.horarios)}` : null, p.chegada_min != null ? `chegada prevista ${horaMin(p.chegada_min)}` : null, p.observacao].filter(Boolean);
+      corpo.append(el('tr.parada', el('td', { colspan: 6 }, `${i + 1}. ${p.nome}`, detalhes.length ? ` · ${detalhes.join(' · ')}` : '')));
       for (const e of p.entregas) corpo.append(el('tr', el('td.n', ++n), el('td', e.nome), el('td', e.complemento), el('td.n', e.quantidade), el('td.assina', e.recebido_por), el('td.marca', e.estado === 'entregue' ? 'Entregue' : '')));
     });
   </script>
