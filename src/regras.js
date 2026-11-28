@@ -44,7 +44,10 @@ export async function garantirDestinatario(q, { nome, documento = '', telefone =
     d = mesmos.find((m) => !doc || !m.documento) ?? null;
     if (d && doc && !d.documento) await q('UPDATE destinatarios SET documento = $1 WHERE id = $2', [doc, d.id]);
   }
-  if (d) return { id: d.id, novo: false };
+  if (d) {
+    if (String(telefone).trim()) await q("UPDATE destinatarios SET telefone = $1 WHERE id = $2 AND telefone = ''", [String(telefone).trim().slice(0, 30), d.id]);
+    return { id: d.id, novo: false };
+  }
   const novo = await q.um('INSERT INTO destinatarios (nome, chave, documento, telefone) VALUES ($1, $2, $3, $4) RETURNING id', [nome.trim(), k, doc, telefone]);
   return { id: novo.id, novo: true };
 }
@@ -61,32 +64,45 @@ async function garantirEndereco(q, destinatarioId, localId, complemento = '') {
 // ── Importação da lista ─────────────────────────────────────────────────────
 
 /**
- * Cada linha: nome (obrigatório), documento, local, complemento, endereco, cidade, posicao, pontos, origem,
- * observacao, quantidade, descricao. `local` aceita alternativas separadas por " | ", cada uma com complemento
- * opcional depois de " :: " (a primeira vira o local da entrega).
+ * Cada linha: nome (obrigatório), documento, telefone, local, complemento, endereco, bairro, cidade, lat, lng,
+ * posicao, pontos, origem, observacao, quantidade, descricao. `local` aceita alternativas separadas por " | ",
+ * cada uma com complemento opcional depois de " :: " (a primeira vira o local da entrega).
+ * Planilha simples, sem a coluna `local`: o endereço escrito vira o local. É o pedido de agora, com o endereço
+ * dado por quem pediu, e por isso já entra confirmado (pronto para sair assim que tiver ponto no mapa).
  * Sem local na linha, vale o melhor endereço que o destinatário já tem no cadastro: é assim que a lista de um
  * ano aproveita os endereços do ano anterior.
  */
 export async function importarLista(q, operacaoId, linhas) {
   const op = await q.um('SELECT id FROM operacoes WHERE id = $1', [operacaoId]);
   exigir(op, 'Operação não encontrada.', 404);
-  const r = { linhas: linhas.length, entregas: 0, ja_estavam: 0, destinatarios_novos: 0, locais_novos: 0, sem_local: 0, com_endereco_do_cadastro: 0, ignoradas: 0 };
+  const r = { linhas: linhas.length, entregas: 0, ja_estavam: 0, destinatarios_novos: 0, locais_novos: 0, sem_local: 0, com_endereco_do_cadastro: 0, pelo_endereco: 0, ignoradas: 0 };
+  const coordenada = (v) => { const t = String(v ?? '').trim().replace(',', '.'); return t === '' ? NaN : Number(t); };
   const locaisAntes = (await q.um('SELECT count(*) AS n FROM locais')).n;
   const inteiro = (v) => { const n = parseInt(String(v ?? '').replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : null; };
 
   for (const l of linhas) {
     const nome = (l.nome ?? l.medico ?? l.destinatario ?? '').trim();
     if (!chave(nome)) { r.ignoradas++; continue; }
-    const d = await garantirDestinatario(q, { nome, documento: l.documento ?? l.crm ?? '', telefone: l.telefone ?? '' });
+    const d = await garantirDestinatario(q, { nome, documento: l.documento ?? l.crm ?? '', telefone: l.telefone ?? l.celular ?? l.whatsapp ?? '' });
     if (d.novo) r.destinatarios_novos++;
     if (await q.um('SELECT 1 FROM entregas WHERE operacao_id = $1 AND destinatario_id = $2', [operacaoId, d.id])) { r.ja_estavam++; continue; }
 
     let localId = null, complemento = '';
+    const ponto = { lat: coordenada(l.lat ?? l.latitude), lng: coordenada(l.lng ?? l.longitude) };
     const opcoes = String(l.local ?? '').split('|').map((s) => s.trim()).filter(Boolean);
+    const escrito = [l.endereco, l.bairro].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
+    if (!opcoes.length && chave(escrito)) {
+      // planilha simples: o endereço escrito é o local, e já vale como confirmado
+      localId = await garantirLocal(q, escrito.slice(0, 200), { endereco: escrito.slice(0, 200), cidade: l.cidade ?? '', ...ponto });
+      complemento = l.complemento ?? '';
+      const e = await garantirEndereco(q, d.id, localId, complemento);
+      await q("UPDATE enderecos SET estado = 'confirmado', confirmado_em = now() WHERE id = $1", [e.id]);
+      r.pelo_endereco++;
+    }
     for (const [i, opcao] of opcoes.entries()) {
       const [nomeLocal, comp = ''] = opcao.split('::').map((s) => s.trim());
       if (!chave(nomeLocal)) continue;
-      const id = await garantirLocal(q, nomeLocal, i === 0 ? { endereco: l.endereco ?? '', cidade: l.cidade ?? '' } : {});
+      const id = await garantirLocal(q, nomeLocal, i === 0 ? { endereco: l.endereco ?? '', cidade: l.cidade ?? '', ...ponto } : {});
       const compl = i === 0 ? (comp || (l.complemento ?? '')) : comp;
       await garantirEndereco(q, d.id, id, compl);
       if (localId == null) { localId = id; complemento = compl; }
@@ -108,6 +124,25 @@ export async function importarLista(q, operacaoId, linhas) {
   }
   r.locais_novos = (await q.um('SELECT count(*) AS n FROM locais')).n - locaisAntes;
   return r;
+}
+
+/**
+ * Os locais da operação que ainda não têm ponto no mapa e têm entrega esperando. Só os que têm endereço escrito
+ * são procurados: buscar um prédio só pelo nome ("San Pietro") acha qualquer coisa com esse nome.
+ */
+export async function locaisParaProcurar(q, operacaoId) {
+  exigir(await q.um('SELECT 1 FROM operacoes WHERE id = $1', [operacaoId]), 'Operação não encontrada.', 404);
+  const todos = await q(
+    `SELECT DISTINCT l.id, l.nome, l.endereco, l.cidade FROM entregas e JOIN locais l ON l.id = e.local_id
+      WHERE e.operacao_id = $1 AND e.estado = 'pendente' AND l.lat IS NULL ORDER BY l.id`, [operacaoId]);
+  const partida = await q.um('SELECT lat, lng, cidade FROM locais WHERE partida AND lat IS NOT NULL LIMIT 1');
+  return { locais: todos.filter((l) => l.endereco.trim()), sem: todos.filter((l) => !l.endereco.trim()).length, partida: partida ?? null };
+}
+
+/** Grava o ponto achado pela busca automática, sem passar por cima de um ponto que alguém marcou nesse meio tempo. */
+export async function marcarPontoAchado(q, localId, p) {
+  const nota = p.aproximado ? 'Ponto achado pela rua do endereço (busca automática). Não é a porta: confira ao chegar.' : 'Ponto achado pelo endereço (busca automática).';
+  await q("UPDATE locais SET lat = $1, lng = $2, ponto_aproximado = $3, nota = CASE WHEN nota = '' THEN $4 ELSE nota END WHERE id = $5 AND lat IS NULL", [p.lat, p.lng, !!p.aproximado, nota, localId]);
 }
 
 // ── Consultas do painel ─────────────────────────────────────────────────────

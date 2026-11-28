@@ -10,6 +10,7 @@ import { conferirSenha, criarSessao, lerSessao, novoCodigo, resumo, PASTA_ARQUIV
 import { lerCsv, escreverCsv, chave } from './texto.js';
 import * as R from './regras.js';
 import { publicar, assinar } from './aovivo.js';
+import { procurarPontos, andamento } from './pontos.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
@@ -133,12 +134,33 @@ rota('POST', '/api/operacoes', 'painel', async (c) => {
 });
 rota('GET', '/api/operacoes/:id/resumo', 'painel', (c) => R.resumoOperacao(c.q, numero(c.p.id)));
 rota('GET', '/api/operacoes/:id/entregas', 'painel', (c) => R.listarEntregas(c.q, numero(c.p.id), Object.fromEntries(c.url.searchParams)));
+// Importa a lista e, em seguida, procura no mapa os endereços que vieram escritos (em segundo plano: quem importou
+// não espera). Com `montar`, as rotas são montadas sozinhas quando a busca termina.
 rota('POST', '/api/operacoes/:id/importar', 'painel', async (c) => {
-  const { csv = '' } = await corpoJson(c.req);
+  const id = numero(c.p.id);
+  const { csv = '', montar = null } = await corpoJson(c.req);
   const linhas = lerCsv(csv);
   if (!linhas.length) throw new R.Recusa('Arquivo vazio ou sem cabeçalho.');
-  if (!('nome' in linhas[0]) && !('medico' in linhas[0]) && !('destinatario' in linhas[0])) throw new R.Recusa('O arquivo precisa de uma coluna "nome".');
-  return R.importarLista(c.q, numero(c.p.id), linhas);
+  if (!('nome' in linhas[0]) && !('medico' in linhas[0]) && !('destinatario' in linhas[0]) && !('cliente' in linhas[0])) throw new R.Recusa('O arquivo precisa de uma coluna "nome".');
+  if ('cliente' in linhas[0] && !('nome' in linhas[0])) for (const l of linhas) l.nome = l.cliente;
+  let plano = null;
+  if (montar) {
+    plano = { dia: String(montar.dia ?? ''), saida_min: montar.saida_min, max_entregas: Math.round(Number(montar.max_entregas)) };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(plano.dia)) throw new R.Recusa('Informe o dia das rotas.');
+    if (!(plano.max_entregas >= 1 && plano.max_entregas <= 500)) throw new R.Recusa('Informe quantas entregas cabem em cada rota.');
+  }
+  const r = await R.importarLista(c.q, id, linhas);
+  const procurando = r.entregas > 0 || !!plano;
+  if (procurando) c.depois(() => procurarPontos(c.conta, id, plano));
+  return { ...r, procurando };
+});
+// andamento da busca dos pontos no mapa; e o pedido de procurar de novo o que ficou sem ponto
+rota('GET', '/api/operacoes/:id/pontos', 'painel', (c) => andamento(c.conta, numero(c.p.id)) ?? { estado: 'parado' });
+rota('POST', '/api/operacoes/:id/pontos', 'painel', async (c) => {
+  const id = numero(c.p.id);
+  if (!(await c.q.um('SELECT 1 FROM operacoes WHERE id = $1', [id]))) throw new R.Recusa('Operação não encontrada.', 404);
+  c.depois(() => procurarPontos(c.conta, id));
+  return { ok: true };
 });
 rota('GET', '/api/operacoes/:id/locais', 'painel', (c) => R.listarLocais(c.q, numero(c.p.id)));
 rota('GET', '/api/operacoes/:id/rotas', 'painel', (c) => R.listarRotas(c.q, numero(c.p.id)));

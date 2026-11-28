@@ -93,19 +93,74 @@ async function telaInicio() {
     n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null));
 }
 
+/**
+ * Mostra o andamento da busca dos endereços no mapa (ela roda no servidor, depois da importação) e, no fim, o que
+ * foi achado, o que ficou de fora e as rotas montadas. Para de olhar sozinha quando a caixa sai da tela.
+ */
+function acompanharPontos(caixa) {
+  const op = E.op;
+  const olhar = async () => {
+    if (!caixa.isConnected || op !== E.op) return;
+    const t = await api(`/api/operacoes/${op}/pontos`).catch(() => null);
+    if (!t) return setTimeout(olhar, 3000);
+    if (t.estado === 'procurando') {
+      caixa.replaceChildren(el('div.pilha', { style: 'gap:8px' },
+        el('p', t.total ? `Procurando os endereços no mapa: ${t.feitos} de ${t.total}` : 'Preparando a busca dos endereços no mapa...'),
+        el('div.barra', el('i', { style: `width:${t.total ? (100 * t.feitos) / t.total : 0}%;background:var(--marca)` })),
+        el('p.suave.pequeno', t.vai_montar ? 'As rotas são montadas assim que a busca terminar. Pode fechar esta janela: o serviço continua.' : 'Pode fechar esta janela: a busca continua.')));
+      return setTimeout(olhar, 1500);
+    }
+    if (t.estado !== 'pronto') return caixa.replaceChildren();
+    const achados = t.exatos + t.aproximados;
+    caixa.replaceChildren(el('div.pilha', { style: 'gap:10px' },
+      t.total ? el('p', `${achados} de ${plural(t.total, 'endereço', 'endereços')} no mapa${t.aproximados ? ` (${t.aproximados} só pela rua, sem a porta exata: o entregador navega pelo endereço escrito)` : ''}.`) : null,
+      t.nao_achados.length ? el('p.aviso', `Não ${t.nao_achados.length === 1 ? 'foi achado' : 'foram achados'}: ${t.nao_achados.slice(0, 6).join('; ')}${t.nao_achados.length > 6 ? ` e mais ${t.nao_achados.length - 6}` : ''}. Marque o ponto em Locais.`) : null,
+      t.sem_endereco ? el('p.suave.pequeno', `${plural(t.sem_endereco, 'local sem endereço escrito não foi procurado', 'locais sem endereço escrito não foram procurados')}.`) : null,
+      t.rotas ? el('p.aviso.ok', `${plural(t.rotas.quantas, 'rota montada', 'rotas montadas')} com ${plural(t.rotas.entregas, 'entrega', 'entregas')}${t.rotas.fora ? `; ${plural(t.rotas.fora, 'entrega ficou', 'entregas ficaram')} de fora por falta de ponto` : ''}.`) : null,
+      t.aviso ? el('p.aviso', t.aviso) : null,
+      el('div.linha',
+        t.rotas ? el('button.principal', { onclick: () => { fecharGaveta(); irPara('rotas'); } }, 'Ver as rotas') : null,
+        t.nao_achados.length ? el('button', { onclick: () => { fecharGaveta(); irPara('locais', { filtroLocais: 'sem_ponto' }); } }, 'Ver os locais sem ponto') : null,
+        !t.rotas && !t.nao_achados.length ? el('button', { onclick: () => { fecharGaveta(); irPara('inicio'); } }, 'Continuar') : null)));
+    if (gavetaRaiz.contains(caixa)) desenhar(); // atualiza a tela de trás sem mexer na gaveta
+  };
+  olhar();
+}
+
+/**
+ * O texto do arquivo, com os acentos certos. O Excel em português salva "CSV" na codificação antiga do Windows;
+ * quando o arquivo não é UTF-8 válido, é lido nela.
+ */
+async function textoDoArquivo(arquivo) {
+  const bytes = await arquivo.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 function cartaoImportar(texto) {
   const arquivo = el('input', { type: 'file', accept: '.csv,text/csv' });
-  const saida = el('div');
+  const saida = el('div.pilha'), busca = el('div');
+  // montar as rotas sozinho: a saída sugerida é daqui a pouco, para a previsão de chegada fazer sentido hoje
+  const daquiAPouco = new Date(Date.now() + 20 * 60_000);
+  const montar = el('input', { type: 'checkbox', checked: true });
+  const dia = el('input', { type: 'date', value: hojeLocal() });
+  const sai = el('input', { type: 'time', value: horaMin(Math.min(1430, Math.ceil((daquiAPouco.getHours() * 60 + daquiAPouco.getMinutes()) / 10) * 10)) });
+  const max = el('input', { type: 'number', min: 1, max: 500, value: 30 });
+  const plano = el('div.linha', { style: 'align-items:flex-end' }, el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Saída às', sai)), el('div.cresce', campo('Entregas por rota', max)));
+  montar.addEventListener('change', () => { plano.hidden = !montar.checked; });
   const enviar = el('button.principal', { onclick: () => agir(enviar, async () => {
     if (!arquivo.files[0]) throw new Error('Escolha o arquivo.');
-    const r = await api(`/api/operacoes/${E.op}/importar`, { metodo: 'POST', corpo: { csv: await arquivo.files[0].text() } });
-    saida.replaceChildren(el('p.aviso.ok', `${plural(r.entregas, 'entrega criada', 'entregas criadas')}. ${r.destinatarios_novos} destinatários novos, ${r.locais_novos} locais novos, ${r.com_endereco_do_cadastro} com endereço aproveitado do cadastro, ${r.sem_local} sem local${r.ja_estavam ? `, ${r.ja_estavam} já estavam na lista` : ''}.`));
+    const corpo = { csv: await textoDoArquivo(arquivo.files[0]) };
+    if (montar.checked) corpo.montar = { dia: dia.value, saida_min: minDaHora(sai.value) ?? 480, max_entregas: Number(max.value) };
+    const r = await api(`/api/operacoes/${E.op}/importar`, { metodo: 'POST', corpo });
+    saida.replaceChildren(el('p.aviso.ok', `${plural(r.entregas, 'entrega criada', 'entregas criadas')}. ${r.destinatarios_novos} destinatários novos, ${r.locais_novos} locais novos${r.com_endereco_do_cadastro ? `, ${r.com_endereco_do_cadastro} com endereço aproveitado do cadastro` : ''}${r.sem_local ? `, ${r.sem_local} sem local` : ''}${r.ja_estavam ? `, ${r.ja_estavam} já estavam na lista` : ''}.`), busca);
     await carregarOperacoes(E.op);
-    setTimeout(desenhar, 1800);
+    if (r.procurando) acompanharPontos(busca); else setTimeout(desenhar, 1800);
   }) }, 'Importar');
   return el('div.cartao.pilha', el('h2', 'Importar lista'), el('p.suave', texto),
-    el('p.suave.pequeno', 'Arquivo CSV com a coluna "nome". Colunas opcionais: documento, local, complemento, endereco, cidade, posicao, pontos, origem, observacao, quantidade. Quem já está no cadastro e vem sem local recebe o endereço conhecido.'),
-    arquivo, el('div', enviar), saida);
+    el('p.suave.pequeno', 'Arquivo CSV. Para uma lista de endereços bastam as colunas "nome" e "endereco"; "bairro", "cidade" e "telefone" ajudam. O sistema procura cada endereço no mapa. Outras colunas aceitas: documento, local, complemento, quantidade, descricao, observacao, lat, lng.'),
+    arquivo,
+    el('label.linha', { style: 'margin:0;font-size:15px;color:var(--tinta);flex-wrap:nowrap;align-items:flex-start' }, montar, el('span', 'Montar as rotas sozinho quando os endereços estiverem no mapa')),
+    plano, el('div', enviar), saida);
 }
 
 // ── Entregas ────────────────────────────────────────────────────────────────
@@ -220,7 +275,14 @@ async function telaLocais() {
   const lista = todos.filter(passa);
   const alternar = el('div.alternar', [['', 'Lista'], ['mapa', 'Mapa']].map(([v, t]) => el('button', { 'aria-pressed': String((E.locaisMapa ? 'mapa' : '') === v), onclick: () => { E.locaisMapa = v === 'mapa'; telaLocais(); } }, t)));
   const cabecalho = [
-    el('div.entre', el('h1', 'Locais'), el('div.linha', alternar, el('button', { onclick: () => gavetaLocal(null, todos) }, 'Novo local'))),
+    el('div.entre', el('h1', 'Locais'), el('div.linha', alternar,
+      todos.some((l) => l.lat == null && l.endereco && l.pendentes > 0) ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        await api(`/api/operacoes/${E.op}/pontos`, { metodo: 'POST' });
+        const caixa = el('div');
+        abrirGaveta('Achar os pontos no mapa', el('div.pilha', el('p.suave', 'Cada local sem ponto que tem endereço escrito é procurado no mapa, um por segundo.'), caixa));
+        acompanharPontos(caixa);
+      }) }, 'Achar pontos pelo endereço') : null,
+      el('button', { onclick: () => gavetaLocal(null, todos) }, 'Novo local'))),
     todos.some((l) => l.partida) ? null : el('p.aviso', 'Nenhum local está marcado como ponto de partida. Abra o local de onde as rotas saem e marque a opção, para a ordem das paradas começar dali.'),
     el('div.filtros', filtros.map(([v, t]) => el('button', { 'aria-pressed': String(E.filtroLocais === v), onclick: () => { E.filtroLocais = v; telaLocais(); } }, t))),
   ];

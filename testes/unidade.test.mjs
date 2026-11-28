@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { otimizar, dividir, melhorOrdem, pontosDaMatriz, distanciaKm, estimarKm, encaixar, simular } from '../src/otimizar.js';
 import { chave, lerCsv } from '../src/texto.js';
+import { classificar, soARua } from '../src/enderecos.js';
 
 test('distância entre dois pontos conhecidos de Campina Grande', () => {
   const acude = { lat: -7.2244, lng: -35.8817 }, parque = { lat: -7.2139, lng: -35.8742 };
@@ -144,4 +145,26 @@ test('horário impossível não trava a ordem: a parada fica marcada como fora e
   const paradas = tresEmLinha({ b: [[H(6), H(7)]] });
   const r = otimizar(paradas, PARTIDA, LINHA, SAINDO_AS_8);
   assert.equal(new Set(r.ordem).size, 3);
+});
+
+// ── busca de endereços ──────────────────────────────────────────────────────
+test('resultado da busca: porta, rua ou vago demais', () => {
+  assert.equal(classificar({ category: 'place', addresstype: 'place', address: { house_number: '120', road: 'Rua das Flores' } }), 'exato');
+  assert.equal(classificar({ category: 'amenity', type: 'clinic', address: { road: 'Rua X' } }), 'exato');
+  assert.equal(classificar({ category: 'highway', type: 'residential', addresstype: 'road', address: { road: 'Rua das Flores' } }), 'rua');
+  assert.equal(classificar({ category: 'boundary', type: 'administrative', addresstype: 'city', address: { city: 'Campina Grande' } }), 'vago');
+  assert.equal(classificar({ category: 'place', type: 'suburb', addresstype: 'suburb', address: { suburb: 'Centro' } }), 'vago');
+});
+
+test('do endereço escrito, só a rua (para a segunda tentativa da busca)', () => {
+  assert.equal(soARua('Rua das Flores, 120, Centro'), 'Rua das Flores');
+  assert.equal(soARua('Av. Brasil 500'), 'Av. Brasil');
+  assert.equal(soARua('Rua 13 de Maio, nº 45 - Centro'), 'Rua 13 de Maio');
+  assert.equal(soARua('Rua Sem Número'), null);
+});
+
+test('número no nome da rua não é confundido com o número da casa', () => {
+  assert.equal(soARua('Rua 13 de Maio'), null);
+  assert.equal(soARua('Rua 7 de Setembro, 300'), 'Rua 7 de Setembro');
+  assert.equal(soARua('Rua Treze de Maio 45A - Centro'), 'Rua Treze de Maio');
 });

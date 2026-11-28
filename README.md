@@ -105,6 +105,25 @@ Baixa os atendimentos do período (só leitura, sem dado de paciente), conta os 
 solicitante, unifica cadastros repetidos e grava o CSV pronto para importar no painel. Precisa de
 `NETRIS_BASE_URL`, `NETRIS_TOKEN` e `NETRIS_FILIAL_ID` no `.env`. Dias já baixados não são baixados de novo.
 
+## Lista de endereços direto para a rota
+
+Para despachar uma lista do dia, basta um CSV com `nome` e `endereco` (`bairro`, `cidade` e `telefone` ajudam).
+Na importação:
+
+1. O endereço escrito vira o local da entrega e já entra confirmado (é o endereço dado por quem pediu).
+2. Em segundo plano, cada endereço é procurado no mapa (OpenStreetMap, uma consulta por segundo; só o texto do
+   endereço sai do sistema). Quando a busca acha a porta, o ponto é exato; quando acha só a rua, o ponto fica
+   marcado como aproximado, serve para ordenar a rota e o entregador navega pelo endereço escrito. Bairro ou
+   cidade inteira não servem de ponto, e resultado a mais de 60 km da partida é descartado.
+3. Com "Montar as rotas sozinho" marcado, as rotas são montadas assim que a busca termina, com tudo o que está
+   pronto na operação. O que não foi achado fica listado para marcar à mão em Locais.
+
+Em Locais, "Achar pontos pelo endereço" repete a busca para o que ficou sem ponto. Local que só tem nome (sem
+endereço escrito) não é procurado: buscar um prédio pelo nome acha qualquer coisa com aquele nome.
+
+Limite: o mapa aberto quase não tem numeração de casa em muitas cidades (em Campina Grande, sete endereços
+comerciais testados saíram todos "pela rua"). `DESPACHO_GEOCODER` troca o serviço de busca ou o desliga (`off`).
+
 ## Arquivo de importação
 
 CSV com `;` ou `,`. Só `nome` é obrigatório.
@@ -113,6 +132,9 @@ CSV com `;` ou `,`. Só `nome` é obrigatório.
 |---|---|
 | `nome` | Destinatário |
 | `documento` | Identificação estável (CRM, telefone). É por ela que o cadastro reconhece a pessoa no ano seguinte |
+| `endereco`, `bairro` | Sem a coluna `local`, o endereço escrito vira o local e é procurado no mapa |
+| `telefone` | O entregador liga com um toque |
+| `lat`, `lng` | Ponto no mapa, quando a lista já traz |
 | `local` | Local de entrega. Aceita alternativas com ` \| ` e complemento com ` :: ` (ex.: `San Pietro :: 3º andar \| Oncol`) |
 | `complemento`, `endereco`, `cidade` | Detalhes do primeiro local |
 | `posicao`, `pontos`, `origem`, `observacao`, `quantidade`, `descricao` | Informação da entrega |

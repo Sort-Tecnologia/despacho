@@ -14,7 +14,7 @@ acompanhamento, resultados) e está versionado (repositório privado `davicavalc
 2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
 3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
 
-Conferência: `npm test` (26 testes) e `node testes/telas.mjs` (percorre 29 telas no Edge sem janela).
+Conferência: `npm test` (30 testes) e `node testes/telas.mjs` (percorre 34 telas no Edge sem janela).
 
 ## O que espera resposta do Davi
 
@@ -122,6 +122,12 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
    refeita (parada da vez, ação presa embaixo, seguintes recolhidas) e o aplicativo do entregador com link fixo
    (`/m/<código>`, migração `20261128110000_acessos`). É o item 7 do bloco 2, adiantado. `npm run demo` monta
    uma conta de demonstração. O redesenho ainda não foi visto nem aprovado por ele.
+
+8. FEITO (27/11, pedido do Davi: "jogar uma lista com vários endereços e ele já faz a rota"): planilha simples
+   (nome e endereço), busca automática do ponto de cada endereço em segundo plano e rotas montadas sozinhas ao
+   fim da busca (`src/enderecos.js`, `src/pontos.js`). Com a busca gratuita os pontos saem "pela rua" em Campina
+   Grande; para acertar a porta, o caminho é a busca do Google (paga) ou estimar pela numeração métrica da rua.
+   Ainda vale para campanha: nome repetido na mesma operação é ignorado (para restaurante isso precisa mudar).
 
 Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 

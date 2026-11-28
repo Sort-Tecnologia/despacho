@@ -1,6 +1,7 @@
 // Confere as telas no Edge sem janela (protocolo DevTools): monta uma conta de demonstração com dados fictícios,
 // percorre painel, página do entregador e folha de impressão, salva as capturas e acusa erro de console.
 // Uso: node testes/telas.mjs [pasta das capturas]     (Postgres local ligado; não precisa do servidor no ar)
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +17,19 @@ const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Applicat
 const PORTA_CDP = 9344;
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const CONTA = `demo-${Date.now().toString(36)}`, SENHA = 'demonstracao-telas';
+
+// ── busca de endereços de mentira ───────────────────────────────────────────
+// Acha a porta de um endereço, só a rua de outro e nada do terceiro, em volta da sede da demonstração.
+const busca = http.createServer((req, res) => {
+  const q = new URL(req.url, 'http://x').searchParams.get('q') ?? '';
+  const achado = q.startsWith('Rua das Palmeiras, 80') ? [{ lat: '-23.5730', lon: '-46.6410', category: 'place', address: { house_number: '80' } }]
+    : q.startsWith('Alameda Santos') && !/\d/.test(q) ? [{ lat: '-23.5655', lon: '-46.6520', category: 'highway', addresstype: 'road', address: { road: 'Alameda Santos' } }] : [];
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(achado));
+});
+await new Promise((ok) => busca.listen(0, ok));
+process.env.DESPACHO_GEOCODER = `http://127.0.0.1:${busca.address().port}`;
+process.env.DESPACHO_GEOCODER_INTERVALO_MS = '700'; // devagar o bastante para a barra de andamento aparecer na captura
 
 // ── conta de demonstração ───────────────────────────────────────────────────
 const dono = new pg.Client({ connectionString: URL_DONO });
@@ -258,6 +272,30 @@ try {
   await clicarTexto('#abas button', 'Resultados');
   await ate("document.querySelector('.grade .numero')", 'tela de resultados');
   await foto('22-resultados');
+
+  // ── lista de endereços: importar pela tela, ver a busca andar e as rotas saírem montadas ──
+  const arquivoCsv = path.join(os.tmpdir(), `despacho-lista-${Date.now()}.csv`);
+  fs.writeFileSync(arquivoCsv, ['nome;endereco;bairro;cidade;telefone', 'Paulo Teixeira;Rua das Palmeiras, 80;Vila Mariana;São Paulo;11 90000-0001',
+    'Quitéria Lopes;Alameda Santos, 1500;;São Paulo;', 'Raul Bezerra;Travessa Inexistente, 3;;São Paulo;'].join('\n'));
+  await clicarTexto('#abas button', 'Entregas');
+  await ate("[...document.querySelectorAll('button')].some((b) => b.textContent === 'Importar lista')", 'botão de importar lista');
+  await clicarExato('button', 'Importar lista');
+  await ate("document.querySelector('.gaveta input[type=file]')", 'gaveta de importação');
+  const raiz = await cmd('DOM.getDocument');
+  const campoArquivo = await cmd('DOM.querySelector', { nodeId: raiz.result.root.nodeId, selector: '.gaveta input[type=file]' });
+  await cmd('DOM.setFileInputFiles', { nodeId: campoArquivo.result.nodeId, files: [arquivoCsv] });
+  await foto('31-importar');
+  await clicarExato('.gaveta button', 'Importar');
+  await ate("document.querySelector('.gaveta').textContent.includes('Procurando os endereços no mapa')", 'andamento da busca dos endereços');
+  await foto('32-importar-procurando');
+  await ate("document.querySelector('.gaveta').textContent.includes('2 de 3 endereços no mapa')", 'resumo da busca dos endereços');
+  await ate("document.querySelector('.gaveta').textContent.includes('1 rota montada com')", 'rotas montadas depois da busca');
+  if (!(await js("document.querySelector('.gaveta').textContent.includes('Travessa Inexistente, 3')"))) erros.push('o endereço não achado não foi mostrado');
+  await foto('33-importar-pronto');
+  await clicarExato('.gaveta button', 'Ver as rotas');
+  await ate("document.querySelectorAll('.lista.cartoes .item').length === 2", 'a rota nova na lista de rotas');
+  await foto('34-rotas-depois-da-lista');
+  fs.rmSync(arquivoCsv, { force: true });
   const pendente = vista.paradas.flatMap((p) => p.entregas).find((e) => e.id !== e1.id && e.id !== e2?.id);
   const { link: linkAcomp } = await chamar(`/api/entregas/${pendente.id}/acompanhamento`, 'POST');
   await tela(390, 800, true);
@@ -281,6 +319,7 @@ try {
   await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [CONTA]);
   await dono.end();
   await new Promise((ok) => servidor.close(ok));
+  await new Promise((ok) => busca.close(ok));
   await encerrarBanco();
   // o Edge pode segurar o perfil por um instante depois de fechar; a pasta é temporária, não vale falhar por ela
   await espera(500);

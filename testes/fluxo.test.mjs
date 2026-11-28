@@ -8,9 +8,13 @@ import { URL_DONO, encerrarBanco } from '../src/banco.js';
 import { hashSenha } from '../src/seguranca.js';
 import { servidor, reordenacoesEmCurso } from '../src/servidor.js';
 import { assinar } from '../src/aovivo.js';
+import { buscasEmCurso } from '../src/pontos.js';
+import http from 'node:http';
 
 // Nos testes o serviço de ruas fica desligado: as rotas saem em linha reta, sem depender da internet.
 process.env.DESPACHO_OSRM = 'off';
+process.env.DESPACHO_GEOCODER = 'off';
+process.env.DESPACHO_GEOCODER_INTERVALO_MS = '0';
 const SUFIXO = Date.now().toString(36);
 const contas = { a: `teste-a-${SUFIXO}`, b: `teste-b-${SUFIXO}` };
 const SENHA = 'senha-de-teste';
@@ -34,6 +38,7 @@ before(async () => {
   base = `http://127.0.0.1:${servidor.address().port}`;
 });
 after(async () => {
+  await buscasEmCurso();
   await dono.query('DELETE FROM despacho.contas WHERE slug = ANY($1)', [Object.values(contas)]);
   await dono.end();
   await new Promise((ok) => servidor.close(ok));
@@ -550,4 +555,90 @@ test('aplicativo do entregador: link fixo, só as rotas dele, e o acesso cai qua
   assert.equal((await chamar(`/api/m/${novo.split('/m/')[1]}`)).status, 404);
   // outra conta não usa o código de ninguém para pedir link
   assert.equal((await chamar(`/api/entregadores/${pedro.id}/link`, { metodo: 'POST', cookie: await entrar(contas.b), corpo: {} })).status, 404);
+});
+
+test('lista de endereços: importa, acha os pontos no mapa e monta as rotas sozinho', async () => {
+  // serviço de busca de mentira, no formato do Nominatim: uma porta exata, uma rua, um engano a 300 km e um vazio
+  const perguntas = [];
+  const busca = http.createServer((req, res) => {
+    const q = new URL(req.url, 'http://x').searchParams.get('q');
+    perguntas.push(q);
+    const achado = q.startsWith('Rua das Flores, 120') ? [{ lat: '-7.2150', lon: '-35.8800', category: 'place', addresstype: 'place', address: { house_number: '120', road: 'Rua das Flores' } }]
+      : q.startsWith('Avenida Brasil,') && !/\d/.test(q) ? [{ lat: '-7.2300', lon: '-35.8700', category: 'highway', addresstype: 'road', address: { road: 'Avenida Brasil' } }]
+      : q.startsWith('Rua Longe') ? [{ lat: '-9.9000', lon: '-36.5000', category: 'place', address: { house_number: '1' } }]
+      : q.startsWith('Rua do Bairro') ? [{ lat: '-7.2200', lon: '-35.8800', category: 'place', addresstype: 'suburb', address: { suburb: 'Centro' } }] : [];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(achado));
+  });
+  await new Promise((ok) => busca.listen(0, ok));
+  process.env.DESPACHO_GEOCODER = `http://127.0.0.1:${busca.address().port}`;
+  try {
+    const cookie = await entrar(contas.a);
+    const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Pedidos do dia' } })).dados;
+    const csv = ['cliente;endereço;bairro;cidade;telefone',
+      'Cliente Um;Rua das Flores, 120;Centro;Campina Grande;83 99999-0001',
+      'Cliente Dois;Avenida Brasil, 500;;Campina Grande;',
+      'Cliente Três;Beco Inexistente, 9;;Campina Grande;',
+      'Cliente Quatro;Rua Longe, 1;;Campina Grande;',
+      'Cliente Cinco;Rua das Flores, 120;Centro;Campina Grande;',
+      'Cliente Seis;Rua do Bairro, 7;;Campina Grande;'].join('\n');
+
+    // plano de rotas inválido: nada é importado
+    assert.equal((await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv, montar: { dia: 'amanhã', max_entregas: 10 } } })).status, 400);
+    assert.equal((await chamar(`/api/operacoes/${op.id}/entregas`, { cookie })).dados.length, 0);
+    assert.equal((await chamar(`/api/operacoes/${op.id}/pontos`, { cookie })).dados.estado, 'parado');
+
+    const imp = (await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv, montar: { dia: '2026-12-15', saida_min: 600, max_entregas: 10 } } })).dados;
+    // seis pedidos em cinco endereços (dois clientes no mesmo); nenhum fica "sem local"
+    assert.deepEqual({ entregas: imp.entregas, locais: imp.locais_novos, sem: imp.sem_local, pelo: imp.pelo_endereco, procurando: imp.procurando }, { entregas: 6, locais: 5, sem: 0, pelo: 6, procurando: true });
+    await buscasEmCurso();
+
+    const t = (await chamar(`/api/operacoes/${op.id}/pontos`, { cookie })).dados;
+    assert.deepEqual({ estado: t.estado, total: t.total, feitos: t.feitos, exatos: t.exatos, aproximados: t.aproximados, fora: [...t.nao_achados].sort() },
+      { estado: 'pronto', total: 5, feitos: 5, exatos: 1, aproximados: 1, fora: ['Beco Inexistente, 9', 'Rua Longe, 1', 'Rua do Bairro, 7'].sort() });
+    // três entregas em duas paradas saíram em rota; três ficaram de fora por falta de ponto
+    assert.deepEqual(t.rotas, { quantas: 1, entregas: 3, fora: 3 });
+
+    const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+    const flores = locais.find((l) => l.nome === 'Rua das Flores, 120, Centro'), brasil = locais.find((l) => l.nome === 'Avenida Brasil, 500');
+    assert.deepEqual({ lat: flores.lat, aprox: flores.ponto_aproximado, cidade: flores.cidade, endereco: flores.endereco }, { lat: -7.215, aprox: false, cidade: 'Campina Grande', endereco: 'Rua das Flores, 120, Centro' });
+    assert.match(flores.nota, /busca automática/);
+    assert.deepEqual({ lat: brasil.lat, aprox: brasil.ponto_aproximado }, { lat: -7.23, aprox: true });
+    assert.equal(locais.find((l) => l.nome === 'Rua Longe, 1').lat, null, 'resultado a centenas de quilômetros é engano, não ponto');
+    assert.equal(locais.find((l) => l.nome === 'Rua do Bairro, 7').lat, null, 'só o bairro não serve de ponto');
+
+    // o endereço dado na lista já vale como confirmado; o telefone foi para o cadastro
+    const entregas = (await chamar(`/api/operacoes/${op.id}/entregas`, { cookie })).dados;
+    const um = entregas.find((e) => e.nome === 'Cliente Um');
+    assert.deepEqual({ estado: um.estado, endereco: um.endereco_estado, telefone: um.telefone }, { estado: 'em_rota', endereco: 'confirmado', telefone: '83 99999-0001' });
+    assert.equal(entregas.find((e) => e.nome === 'Cliente Três').estado, 'pendente');
+
+    const rotas = (await chamar(`/api/operacoes/${op.id}/rotas`, { cookie })).dados;
+    assert.deepEqual(rotas.map((r) => [r.dia, r.saida_min, r.paradas, r.entregas]), [['2026-12-15', 600, 2, 3]]);
+
+    // para fora do sistema vai só o endereço: nenhum nome de cliente, nenhum telefone
+    assert.ok(perguntas.length >= 5);
+    assert.ok(perguntas.every((p) => !/Cliente|99999/.test(p)), perguntas.join(' | '));
+    // a segunda tentativa, só com a rua, é o que acha a Avenida Brasil
+    assert.ok(perguntas.includes('Avenida Brasil, Campina Grande'));
+
+    // pedir a busca de novo procura só o que continua sem ponto, e não monta rota nenhuma
+    assert.equal((await chamar(`/api/operacoes/${op.id}/pontos`, { metodo: 'POST', cookie })).status, 200);
+    await buscasEmCurso();
+    const de_novo = (await chamar(`/api/operacoes/${op.id}/pontos`, { cookie })).dados;
+    assert.deepEqual({ total: de_novo.total, exatos: de_novo.exatos, rotas: de_novo.rotas }, { total: 3, exatos: 0, rotas: null });
+    assert.equal((await chamar('/api/operacoes/999999/pontos', { metodo: 'POST', cookie })).status, 404);
+
+    // com a busca desligada, a importação funciona e o painel é avisado de que não houve busca
+    process.env.DESPACHO_GEOCODER = 'off';
+    const op2 = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Sem busca' } })).dados;
+    await chamar(`/api/operacoes/${op2.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;endereco\nCliente Sete;Rua Nova, 10' } });
+    await buscasEmCurso();
+    const sem = (await chamar(`/api/operacoes/${op2.id}/pontos`, { cookie })).dados;
+    assert.deepEqual({ estado: sem.estado, total: sem.total, fora: sem.nao_achados }, { estado: 'pronto', total: 1, fora: ['Rua Nova, 10'] });
+    assert.match(sem.aviso, /desligada/);
+  } finally {
+    process.env.DESPACHO_GEOCODER = 'off';
+    await new Promise((ok) => busca.close(ok));
+  }
 });
