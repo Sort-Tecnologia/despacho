@@ -11,11 +11,12 @@ Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e Jav
 2. **Cadastro que aprende.** Cada destinatário tem endereços em três estados: *confirmado*, *herdado* (veio de
    lista anterior, ninguém conferiu) e *falhou* (uma entrega bateu lá e a pessoa não estava mais).
 3. **Locais.** Um local é um prédio ou clínica e vira uma parada; vários destinatários recebem no mesmo local.
-   Dá para confirmar o prédio inteiro de uma vez e marcar o ponto no mapa.
-4. **Rotas.** Escolhem-se os locais (ou pede-se para dividir tudo em rotas por região), o sistema ordena as
-   paradas pelo tempo de carro a partir do ponto de partida, desenha o caminho pelas ruas e gera um link para o
-   entregador abrir no celular, sem senha. Dá para trocar o entregador, mover uma parada de uma rota para outra
-   e imprimir a folha.
+   Cada local precisa de um ponto no mapa. Uma entrega está **pronta** quando tem local e o local tem ponto.
+   Endereço herdado de outro ano não trava nada: quem confere é a própria entrega, pelo desfecho.
+4. **Rotas.** "Montar rotas" divide tudo o que está pronto em rotas por região, ordena as paradas pelo tempo de
+   carro a partir do ponto de partida, desenha o caminho pelas ruas e reparte as rotas entre os entregadores.
+   "Liberar rotas" manda todas para o aplicativo de cada um. Dá para montar uma rota à mão, trocar o entregador,
+   mover uma parada de uma rota para outra e imprimir a folha. Parada muito longe das outras aparece avisada.
 5. **Desfecho.** O entregador registra o que houve. É isso que corrige o cadastro para o ano seguinte:
    entregue confirma o endereço; "mudou de endereço" marca o endereço como antigo e devolve a entrega sem local;
    "não atende mais" tira a pessoa das próximas listas; ausente ou fechado devolve a entrega para a fila.

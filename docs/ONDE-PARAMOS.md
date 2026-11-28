@@ -134,6 +134,13 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
    misturado: 2 entregas da Rota 7 registradas como entregues ("recebido por rayssa"), as 7 rotas de demonstração e
    os 255 endereços confirmados em massa. Recomeçar é decisão do Davi, pelo painel.
 
+10. FEITO (27/11, "edite tudo para ficar simples de usar e que condiza com a realidade"): a confirmação de
+    endereço deixou de travar a rota (pronta = local com ponto no mapa); Início com três passos; "Montar rotas"
+    como ação principal, já repartindo entre os entregadores; "Liberar rotas" em lote; "Mais opções" recolhendo o
+    que se usa pouco nas gavetas; aviso de parada longe das outras. A limpeza dos dados de teste da campanha real
+    NÃO foi feita por mim (a proteção de permissões barrou, por ser destrutiva): o Davi faz pelo botão "Recomeçar
+    esta operação", no fim do Início. Há cópia do banco de antes em `dados/copias/`.
+
 Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 
 **Bloco 2, para virar modelo do Bistroo:**

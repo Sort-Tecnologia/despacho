@@ -1,5 +1,5 @@
 // Painel do Despacho: Início (o que falta fazer), Entregas, Locais e Rotas.
-import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, distanciaTexto, horaMin, minDaHora, horariosTexto, icone } from '/assets/comum.js';
+import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, distanciaTexto, horaMin, minDaHora, horariosTexto, icone, distanciaKm } from '/assets/comum.js';
 
 const E = { ops: [], op: null, aba: 'inicio', filtro: '', busca: '', filtroLocais: 'com', rota: null, vistas: {}, aoPosicao: null };
 const tela = document.getElementById('tela');
@@ -801,6 +801,12 @@ async function telaRota(id) {
   const dia = el('input', { type: 'date', value: String(r.dia).slice(0, 10), 'aria-label': 'Dia da rota', style: 'width:auto' });
   dia.addEventListener('change', () => { if (dia.value) aplicar({ dia: dia.value }, dia, 'Dia da rota atualizado.'); });
   const fora = r.paradas.filter((p) => p.fora_do_horario).length;
+  // Parada longe das outras (em outra cidade, por exemplo): a mais de 10 km da saída e bem além do grosso da rota.
+  // A divisão automática não separa sozinha; quem decide se ela fica, muda de rota ou sai é quem monta.
+  const kmDaSaida = r.paradas.map((p) => (r.partida && p.lat != null ? distanciaKm(r.partida, p) : null));
+  const emOrdem = kmDaSaida.filter((k) => k != null).sort((a, b) => a - b), meio = emOrdem[Math.floor(emOrdem.length / 2)] ?? 0;
+  const longe = (i) => kmDaSaida[i] != null && kmDaSaida[i] > 10 && kmDaSaida[i] > 2.5 * meio;
+  const longes = r.paradas.filter((p, i) => longe(i) && p.entregas.some((e) => e.estado === 'em_rota'));
   const google = linksGoogle(r.paradas.filter((p) => p.lat != null || p.endereco), r.partida);
   tela.className = 'larga';
   tela.replaceChildren(el('div.dupla', el('div.coluna',
@@ -829,6 +835,7 @@ async function telaRota(id) {
     r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
     semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
     r.partida ? null : el('p.aviso', 'Sem ponto de partida definido: a ordem começa pela primeira parada. Marque o local de saída em Locais.'),
+    longes.length ? el('p.aviso', `${longes.length === 1 ? 'Uma parada fica' : `${longes.length} paradas ficam`} longe das outras: ${longes.map((p) => `${p.nome} (${Math.round(kmDaSaida[r.paradas.indexOf(p)])} km da saída)`).join(', ')}. Se não compensa ir no mesmo dia, use "Mover…" na parada para passar a outra rota ou tirar desta.`) : null,
     fora ? el('p.aviso.erro', `Pela previsão, ${plural(fora, 'parada é alcançada', 'paradas são alcançadas')} com o local já fechado. "Menor caminho" refaz a ordem pelo horário; se não resolver, antecipe a saída ou passe a parada para outra rota.`) : null,
     google.length ? el('p.suave.pequeno', 'Conferir no Google Maps: ', google.flatMap((g, i) => [i ? ', ' : '', el('a', { href: g.url, target: '_blank', rel: 'noopener' }, google.length === 1 ? 'rota inteira' : `paradas ${g.de} a ${g.ate}`)])) : null,
     el('div.trilho', r.paradas.map((p, i) => el('div.parada' + (p.entregas.length && p.entregas.every((e) => e.estado !== 'em_rota') ? '.feita' : ''), { id: `parada-${i}`,
@@ -838,6 +845,7 @@ async function telaRota(id) {
           el('div.linha', { style: 'gap:6px;margin-top:2px' },
             p.chegada_min != null ? el('span.etiqueta.marca', `Chegada prevista ${horaMin(p.chegada_min)}`) : null,
             p.horarios?.length ? el('span.etiqueta', `Recebe ${horariosTexto(p.horarios)}`) : null,
+            longe(i) ? el('span.etiqueta.alerta', `A ${Math.round(kmDaSaida[i])} km da saída`) : null,
             p.adiada ? el('span.etiqueta.alerta', 'Deixada para depois pelo entregador') : null,
             p.fora_do_horario ? el('span.etiqueta.erro', 'Chega com o local fechado') : null,
             p.espera_s >= 120 ? el('span.etiqueta.alerta', `Espera ${tempoTexto(p.espera_s)} até abrir`) : null,

@@ -157,3 +157,10 @@ const ICONES = {
 };
 /** Ícone de traço, na cor do texto em volta. */
 export const icone = (nome) => noSvg(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome].replace(/(\d)\.(\d)00/g, '$1.$2')}</svg>`);
+
+/** Quilômetros em linha reta entre dois pontos { lat, lng }. */
+export function distanciaKm(a, b) {
+  const rad = (g) => (g * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
