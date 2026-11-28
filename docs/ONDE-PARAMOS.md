@@ -18,10 +18,14 @@ Conferência: `npm test` (24 testes) e `node testes/telas.mjs` (percorre 26 tela
 
 ## O que espera resposta do Davi
 
-Para publicar, das três perguntas a primeira foi respondida em 27/11 ("sim": repositório privado criado). Faltam:
+Para publicar, das três perguntas duas foram respondidas em 27/11: repositório privado criado, e o banco será
+um Postgres separado, só do Despacho, criado como serviço no EasyPanel (o servidor prepara papéis, banco e tabelas
+na primeira subida, com `DESPACHO_DB_ADMIN`). Falta:
 
-1. Qual endereço usar (ex.: `despacho.` em algum domínio dele)?
-2. O banco fica no mesmo Postgres do Bistroo na VPS ou em um separado?
+1. Qual endereço usar. Para começar serve o endereço que o EasyPanel dá ao serviço; um domínio próprio entra depois.
+
+As variáveis prontas para colar no EasyPanel, com senhas novas, estão em `dados/variaveis-vps.txt` (fora do
+repositório). O EasyPanel publica a partir do GitHub: os commits locais precisam ser enviados antes.
 
 O passo a passo da publicação está pronto em `docs/IMPLANTACAO.md`. O `Dockerfile` nunca foi construído (o
 computador não tem Docker): o primeiro build na VPS é também o primeiro teste dele.
