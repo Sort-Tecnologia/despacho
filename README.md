@@ -173,6 +173,18 @@ A mesma `ref_externa` nunca cria duas entregas. As entregas da API caem numa ope
 - O link do entregador vale enquanto não for gerado outro para a mesma rota.
 - O mapa usa OpenStreetMap; a busca de endereço envia só o texto do endereço.
 
+## Antes da entrega de verdade
+
+- **Recomeçar a operação.** No fim do Início, "Recomeçar esta operação..." limpa os testes: desfaz todas as rotas,
+  apaga os registros de entrega e desfaz o que eles tinham mudado no cadastro (endereço marcado como antigo, pessoa
+  marcada como "não atende mais"). A lista, os locais e os pontos no mapa ficam. Opcionalmente os endereços voltam
+  para "a confirmar". Não tem volta e pede o nome da operação escrito.
+- **Dia e nome da rota** mudam na tela da rota ("Dia" e "Renomear").
+- **Quem recebeu com um toque.** Na folha de registro do entregador: quem já recebeu naquela parada, "O próprio
+  destinatário" e os papéis de sempre (Recepção, Secretária, Portaria), que deixam o nome para completar.
+- **Local sem ponto.** Ao definir o local de uma entrega, se ele ainda não tem ponto no mapa a própria gaveta
+  oferece marcar na hora.
+
 ## O que mais existe
 
 - **Acompanhamento para quem recebe.** Em cada entrega, "Gerar link de acompanhamento" cria um endereço sem senha

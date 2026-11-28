@@ -14,7 +14,7 @@ acompanhamento, resultados) e está versionado (repositório privado `davicavalc
 2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
 3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
 
-Conferência: `npm test` (30 testes) e `node testes/telas.mjs` (percorre 34 telas no Edge sem janela).
+Conferência: `npm test` (31 testes) e `node testes/telas.mjs` (percorre 34 telas no Edge sem janela).
 
 ## O que espera resposta do Davi
 
@@ -128,6 +128,11 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
    fim da busca (`src/enderecos.js`, `src/pontos.js`). Com a busca gratuita os pontos saem "pela rua" em Campina
    Grande; para acertar a porta, o caminho é a busca do Google (paga) ou estimar pela numeração métrica da rua.
    Ainda vale para campanha: nome repetido na mesma operação é ignorado (para restaurante isso precisa mudar).
+
+9. FEITO (27/11, "refinar pra entregar os vinhos sem complicação"): atalhos de quem recebeu, dia e nome da rota
+   na tela, marcar ponto direto da entrega e "Recomeçar esta operação" (limpar testes). Na campanha real há teste
+   misturado: 2 entregas da Rota 7 registradas como entregues ("recebido por rayssa"), as 7 rotas de demonstração e
+   os 255 endereços confirmados em massa. Recomeçar é decisão do Davi, pelo painel.
 
 Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 

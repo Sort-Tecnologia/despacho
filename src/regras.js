@@ -801,6 +801,42 @@ export async function desfazerRota(q, rotaId) {
   return voltaram;
 }
 
+/**
+ * Volta a operação ao começo, para limpar os testes: desfaz as rotas, apaga os registros de entrega e desfaz o que
+ * eles tinham mudado no cadastro (endereço marcado como antigo, pessoa marcada como "não atende mais", local tirado
+ * da entrega). Entregas canceladas continuam canceladas. Com `enderecos`, tudo o que estava confirmado nesta
+ * operação volta para "a confirmar".
+ */
+export async function recomecarOperacao(q, operacaoId, { nome = '', enderecos = false } = {}) {
+  const op = await q.um('SELECT nome FROM operacoes WHERE id = $1', [operacaoId]);
+  exigir(op, 'Operação não encontrada.', 404);
+  exigir(chave(nome) === chave(op.nome), 'Escreva o nome da operação para confirmar.');
+  const rotas = (await q('SELECT id FROM rotas WHERE operacao_id = $1', [operacaoId])).map((r) => r.id);
+  // o que os registros tinham mudado no cadastro, do mais novo para o mais antigo
+  const registros = await q(
+    `SELECT v.id, v.entrega_id, v.detalhe, e.destinatario_id, e.local_id FROM eventos v JOIN entregas e ON e.id = v.entrega_id
+      WHERE e.operacao_id = $1 AND v.tipo = 'desfecho' ORDER BY v.em DESC, v.id DESC`, [operacaoId]);
+  for (const v of registros) {
+    const d = v.detalhe ?? {};
+    if (d.desfecho === 'nao_atende_mais') await q("UPDATE destinatarios SET situacao = 'ativo' WHERE id = $1", [v.destinatario_id]);
+    if (d.desfecho === 'mudou_endereco' && d.local_id) {
+      await q("UPDATE enderecos SET estado = 'herdado' WHERE destinatario_id = $1 AND local_id = $2 AND estado = 'falhou'", [v.destinatario_id, d.local_id]);
+      // a entrega volta para o local de onde tinha saído, se ninguém escolheu outro depois
+      if (await q.um('SELECT 1 FROM locais WHERE id = $1', [d.local_id])) await q('UPDATE entregas SET local_id = $1 WHERE id = $2 AND local_id IS NULL', [d.local_id, v.entrega_id]);
+    }
+  }
+  await q("DELETE FROM eventos v USING entregas e WHERE e.id = v.entrega_id AND e.operacao_id = $1 AND v.tipo IN ('desfecho', 'reabertura')", [operacaoId]);
+  await q('DELETE FROM rotas WHERE operacao_id = $1', [operacaoId]);
+  await q(
+    `UPDATE entregas SET estado = 'pendente', rota_id = NULL, desfecho = NULL, recebido_por = '', foto = '', tentativas = 0, entregue_em = NULL
+      WHERE operacao_id = $1 AND estado <> 'cancelada'`, [operacaoId]);
+  let voltaram = 0;
+  if (enderecos) voltaram = await q.contar(
+    `UPDATE enderecos en SET estado = 'herdado', confirmado_em = NULL
+      WHERE en.estado = 'confirmado' AND EXISTS (SELECT 1 FROM entregas e WHERE e.operacao_id = $1 AND e.destinatario_id = en.destinatario_id AND e.local_id = en.local_id)`, [operacaoId]);
+  return { rotas: rotas.length, rota_ids: rotas, registros: registros.length, enderecos: voltaram };
+}
+
 // ── Entregadores ────────────────────────────────────────────────────────────
 
 export async function salvarEntregador(q, id, d) {

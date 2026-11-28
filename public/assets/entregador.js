@@ -271,8 +271,14 @@ function abrirFolha(lista, parada) {
   }));
   // quem já recebeu outra entrega nesta parada: um toque repete o nome
   const jaReceberam = [...new Set(parada.entregas.filter((e) => e.estado === 'entregue' && e.recebido_por).map((e) => e.recebido_por))].slice(0, 3);
+  // Atalhos para não digitar em toda entrega: quem já recebeu nesta parada, o próprio destinatário e os papéis
+  // de sempre. O papel entra com vírgula para o nome ser completado ("Recepção, Ana"); sem nome, vale só o papel.
+  const papel = (rotulo) => el('button', { onclick: () => { recebido.value = `${rotulo}, `; recebido.focus(); } }, rotulo);
   const blocoEntregue = el('div', el('div.campo', el('label', 'Recebido por'), recebido,
-      jaReceberam.length ? el('div.filtros', { style: 'margin-top:8px' }, jaReceberam.map((n) => el('button', { onclick: () => { recebido.value = n; } }, n))) : null),
+      el('div.filtros', { style: 'margin-top:8px' },
+        jaReceberam.map((n) => el('button', { onclick: () => { recebido.value = n; } }, n)),
+        varias ? null : el('button', { onclick: () => { recebido.value = lista[0].nome; } }, 'O próprio destinatário'),
+        ['Recepção', 'Secretária', 'Portaria'].map(papel))),
     el('div.campo', el('button', { onclick: () => entradaFoto.click() }, varias ? 'Tirar foto (opcional, vale para todas)' : 'Tirar foto (opcional)'), entradaFoto, previa));
   const dica = el('p.suave.pequeno', { style: 'margin-bottom:12px' });
   const volta = varias ? 'As entregas voltam para a fila e entram numa próxima rota, no mesmo local.' : 'A entrega volta para a fila e entra numa próxima rota, no mesmo local.';
@@ -297,8 +303,8 @@ function abrirFolha(lista, parada) {
   const confirmar = el('button.principal.botao-grande', { onclick: () => agir(confirmar, async () => {
     const ids = lista.filter((e) => marcadas.has(e.id)).map((e) => e.id);
     if (!ids.length) throw new Error('Marque pelo menos uma entrega.');
-    if (escolhido === 'entregue' && !recebido.value.trim()) { recebido.focus(); throw new Error('Informe quem recebeu.'); }
-    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim(), observacao: obs.value.trim(), foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
+    if (escolhido === 'entregue' && !recebido.value.replace(/[\s,]/g, '')) { recebido.focus(); throw new Error('Informe quem recebeu.'); }
+    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao: obs.value.trim(), foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
     const uma = ids.length === 1 ? lista.find((e) => e.id === ids[0]) : null;
     try {
       const r = uma ? await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo })

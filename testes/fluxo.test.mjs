@@ -642,3 +642,66 @@ test('lista de endereços: importa, acha os pontos no mapa e monta as rotas sozi
     await new Promise((ok) => busca.close(ok));
   }
 });
+
+test('recomeçar a operação limpa os testes: rotas, registros e o que eles mudaram no cadastro', async () => {
+  const cookie = await entrar(contas.a);
+  const criar = async (nomeOp, csv) => {
+    const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: nomeOp } })).dados;
+    await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv } });
+    const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados.filter((l) => l.pendentes > 0);
+    for (const [i, l] of locais.entries()) { await chamar(`/api/locais/${l.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.21 - i / 100, lng: -35.88 } }); await chamar(`/api/locais/${l.id}/confirmar`, { metodo: 'POST', cookie, corpo: { operacao_id: op.id } }); }
+    const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-16', local_ids: locais.map((l) => l.id) } })).dados;
+    const codigo = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+    const entregas = (await chamar(`/api/e/${codigo}`)).dados.paradas.flatMap((p) => p.entregas);
+    const registrar = (nome, corpo) => chamar(`/api/e/${codigo}/entregas/${entregas.find((e) => e.nome === nome).id}/desfecho`, { metodo: 'POST', corpo });
+    return { op, rota, codigo, entregas, registrar };
+  };
+  const teste = await criar('Ensaio Geral', 'nome;documento;local\nTeste Entregue;401/PB;Prédio do Ensaio\nTeste Mudou;402/PB;Prédio do Ensaio\nTeste Aposentou;403/PB;Casa do Ensaio');
+  const outra = await criar('Operação Vizinha', 'nome;documento;local\nVizinho Entregue;404/PB;Prédio Vizinho');
+  await outra.registrar('Vizinho Entregue', { desfecho: 'entregue', recebido_por: 'Portaria' });
+
+  // dia e nome da rota mudam pelo painel
+  const editada = (await chamar(`/api/rotas/${teste.rota.id}`, { metodo: 'PATCH', cookie, corpo: { dia: '2026-12-18', nome: 'Centro, manhã' } })).dados;
+  assert.deepEqual({ dia: editada.dia, nome: editada.nome }, { dia: '2026-12-18', nome: 'Centro, manhã' });
+  assert.equal((await chamar(`/api/rotas/${teste.rota.id}`, { metodo: 'PATCH', cookie, corpo: { dia: '18/12' } })).status, 400);
+
+  // os três tipos de registro que mexem no cadastro
+  await teste.registrar('Teste Entregue', { desfecho: 'entregue', recebido_por: 'Recepção' });
+  await teste.registrar('Teste Mudou', { desfecho: 'mudou_endereco' });
+  await teste.registrar('Teste Aposentou', { desfecho: 'nao_atende_mais' });
+  const id = (nome) => teste.entregas.find((e) => e.nome === nome).id;
+  const ver = async (nome) => (await chamar(`/api/entregas/${id(nome)}`, { cookie })).dados;
+  assert.deepEqual([(await ver('Teste Mudou')).local_id, (await ver('Teste Aposentou')).situacao], [null, 'nao_atende']);
+
+  // sem o nome da operação escrito, nada acontece
+  assert.equal((await chamar(`/api/operacoes/${teste.op.id}/recomecar`, { metodo: 'POST', cookie, corpo: { nome: 'outra coisa' } })).status, 400);
+  assert.equal((await ver('Teste Entregue')).estado, 'entregue');
+
+  const r = (await chamar(`/api/operacoes/${teste.op.id}/recomecar`, { metodo: 'POST', cookie, corpo: { nome: 'ensaio geral' } })).dados;
+  assert.deepEqual(r, { rotas: 1, registros: 3, enderecos: 0 });
+  // tudo voltou a pendente, sem marca de tentativa, e o que os registros mudaram no cadastro foi desfeito
+  for (const nome of ['Teste Entregue', 'Teste Mudou', 'Teste Aposentou']) {
+    const e = await ver(nome);
+    assert.deepEqual({ estado: e.estado, tentativas: e.tentativas, recebido: e.recebido_por, rota: e.rota_id, situacao: e.situacao, registros: e.eventos.filter((v) => v.tipo === 'desfecho').length },
+      { estado: 'pendente', tentativas: 0, recebido: '', rota: null, situacao: 'ativo', registros: 0 }, nome);
+  }
+  const mudou = await ver('Teste Mudou');
+  assert.equal(mudou.local_nome, 'Prédio do Ensaio');
+  assert.equal(mudou.enderecos.find((x) => x.local_nome === 'Prédio do Ensaio').estado, 'herdado', 'o endereço marcado como antigo no teste volta a valer');
+  assert.equal((await ver('Teste Entregue')).endereco_estado, 'confirmado', 'sem pedir, a confirmação dos endereços fica');
+  assert.equal((await chamar(`/api/operacoes/${teste.op.id}/rotas`, { cookie })).dados.length, 0);
+  assert.equal((await chamar(`/api/e/${teste.codigo}`)).status, 404, 'o link da rota desfeita para de funcionar');
+  const resumo = (await chamar(`/api/operacoes/${teste.op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ total: resumo.total, entregues: resumo.entregues, pendentes: resumo.pendentes, sem_local: resumo.sem_local }, { total: 3, entregues: 0, pendentes: 3, sem_local: 0 });
+
+  // com a opção, os endereços confirmados voltam para "a confirmar"
+  const r2 = (await chamar(`/api/operacoes/${teste.op.id}/recomecar`, { metodo: 'POST', cookie, corpo: { nome: 'Ensaio Geral', enderecos: true } })).dados;
+  assert.deepEqual({ rotas: r2.rotas, registros: r2.registros, enderecos: r2.enderecos }, { rotas: 0, registros: 0, enderecos: 2 });
+  assert.equal((await chamar(`/api/operacoes/${teste.op.id}/resumo`, { cookie })).dados.entregas.a_confirmar, 3);
+
+  // a outra operação da mesma conta não foi tocada
+  const vizinho = (await chamar(`/api/entregas/${outra.entregas[0].id}`, { cookie })).dados;
+  assert.deepEqual({ estado: vizinho.estado, recebido: vizinho.recebido_por }, { estado: 'entregue', recebido: 'Portaria' });
+  assert.equal((await chamar(`/api/operacoes/${outra.op.id}/rotas`, { cookie })).dados.length, 1);
+  assert.equal((await chamar(`/api/operacoes/${teste.op.id}/recomecar`, { metodo: 'POST', cookie: await entrar(contas.b), corpo: { nome: 'Ensaio Geral' } })).status, 404);
+});

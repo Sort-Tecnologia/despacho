@@ -215,6 +215,13 @@ rota('GET', '/api/m/:codigo', 'motorista', async (c) => ({
 
 rota('PATCH', '/api/entregadores/:id', 'painel', async (c) => R.salvarEntregador(c.q, numero(c.p.id), await corpoJson(c.req)));
 rota('POST', '/api/operacoes/:id/rotas/distribuir', 'painel', async (c) => { c.avisar({ tipo: 'rotas' }); return R.distribuirEntregadores(c.q, numero(c.p.id)); });
+// volta a operação ao começo (limpar os testes): pede o nome da operação escrito
+rota('POST', '/api/operacoes/:id/recomecar', 'painel', async (c) => {
+  const { rota_ids, ...r } = await R.recomecarOperacao(c.q, numero(c.p.id), await corpoJson(c.req));
+  if (rota_ids.length) await plataforma('DELETE FROM links WHERE conta_id = $1 AND rota_id = ANY($2::bigint[])', [c.conta, rota_ids]);
+  c.avisar({ tipo: 'rotas' });
+  return r;
+});
 rota('GET', '/api/operacoes/:id/desempenho', 'painel', (c) => R.desempenho(c.q, numero(c.p.id)));
 
 // planilha da operação (prestação de contas): uma linha por entrega, com quem recebeu e quando

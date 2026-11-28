@@ -90,7 +90,30 @@ async function telaInicio() {
     passo(n.a_confirmar, n.a_confirmar === 1 ? 'endereço a confirmar' : 'endereços a confirmar', () => irPara('locais', { filtroLocais: 'confirmar' }), 'Confirmar'),
     passo(r.locais.sem_ponto, r.locais.sem_ponto === 1 ? 'local sem ponto no mapa' : 'locais sem ponto no mapa', () => irPara('locais', { filtroLocais: 'sem_ponto' }), 'Marcar'),
     passo(n.prontas, n.prontas === 1 ? 'entrega pronta para sair' : 'entregas prontas para sair', () => irPara('rotas', { nova: true }), 'Montar rota'),
-    n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null));
+    n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null,
+    r.rotas.total || n.entregues || n.falharam || n.com_tentativa ? el('div', { style: 'margin-top:18px;text-align:right' }, el('button.liso.suave', { onclick: () => gavetaRecomecar(r.operacao) }, 'Recomeçar esta operação...')) : null));
+}
+
+/**
+ * Volta a operação ao começo: serve para limpar os testes antes da entrega de verdade. Desfaz as rotas e apaga os
+ * registros de entrega. É pesado e não tem volta, por isso pede o nome da operação escrito.
+ */
+function gavetaRecomecar(op) {
+  const enderecos = el('input', { type: 'checkbox' });
+  const nome = el('input', { placeholder: op.nome, autocomplete: 'off' });
+  const fazer = el('button.perigo', { onclick: () => agir(fazer, async () => {
+    const x = await api(`/api/operacoes/${op.id}/recomecar`, { metodo: 'POST', corpo: { nome: nome.value, enderecos: enderecos.checked } });
+    fecharGaveta();
+    recado(`Operação recomeçada: ${plural(x.rotas, 'rota desfeita', 'rotas desfeitas')}, ${plural(x.registros, 'registro apagado', 'registros apagados')}${x.enderecos ? `, ${plural(x.enderecos, 'endereço voltou', 'endereços voltaram')} para "a confirmar"` : ''}.`);
+    irPara('inicio');
+  }) }, 'Recomeçar a operação');
+  abrirGaveta('Recomeçar a operação', el('div.pilha',
+    el('p', 'Para limpar os testes antes da entrega de verdade. A lista de destinatários, os locais e os pontos no mapa ficam como estão.'),
+    el('div.lista', el('div.item', el('div.corpo', el('div.titulo', 'Todas as rotas são desfeitas'), el('div.sub', 'As entregas voltam para a fila. Os links de rota já enviados param de funcionar.'))),
+      el('div.item', el('div.corpo', el('div.titulo', 'Os registros de entrega são apagados'), el('div.sub', 'Entregue, ausente, mudou de endereço: tudo volta a "pendente".')))),
+    el('label.linha', { style: 'margin:0;font-size:15px;color:var(--tinta);flex-wrap:nowrap;align-items:flex-start' }, enderecos, el('span', 'Voltar também os endereços para "a confirmar" (para refazer a confirmação por telefone)')),
+    el('p.aviso.erro', 'Não tem volta. Não use com a entrega de verdade em andamento.'),
+    campo(`Para confirmar, escreva o nome da operação: ${op.nome}`, nome), el('div', fazer)));
 }
 
 /**
@@ -239,6 +262,8 @@ async function gavetaEntrega(id) {
       el('datalist', { id: 'lista-locais' }, locais.map((l) => el('option', { value: l.nome }))),
       campo('Local', local), campo('Complemento', complemento),
       pendente ? el('div.linha', bSalvarLocal, e.local_id && e.endereco_estado !== 'confirmado' ? bConfirmar : null) : el('p.suave.pequeno', 'O local só muda enquanto a entrega está pendente.'),
+      e.local_id && !e.local_com_ponto ? el('p.aviso', { style: 'margin-top:12px' }, 'Este local ainda não tem ponto no mapa, e sem ponto ele fica fora das rotas automáticas. ',
+        el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); gavetaLocal(locais.find((l) => l.id === e.local_id), locais); } }, 'Marcar no mapa agora')) : null,
       outros.length && pendente ? el('div', { style: 'margin-top:12px' }, el('label', 'Outros endereços conhecidos'),
         el('div.filtros', outros.map((x) => el('button', { onclick: () => { local.value = x.local_nome; complemento.value = x.complemento; } }, `${x.local_nome}${x.estado === 'confirmado' ? ' (confirmado)' : ''}`)))) : null,
       falhos.length ? el('p.suave.pequeno', { style: 'margin-top:10px' }, `Não está mais em: ${falhos.map((x) => x.local_nome).join(', ')}.`) : null),
@@ -757,12 +782,17 @@ async function telaRota(id) {
   // hora de saída: muda aqui; a previsão de cada parada acompanha (com a rota na rua, vale a hora de agora)
   const saida = el('input', { type: 'time', value: horaMin(r.saida_min), 'aria-label': 'Hora de saída', style: 'width:auto' });
   saida.addEventListener('change', () => { const m = minDaHora(saida.value); if (m != null) aplicar({ saida_min: m }, saida, 'Hora de saída atualizada.'); });
+  const dia = el('input', { type: 'date', value: String(r.dia).slice(0, 10), 'aria-label': 'Dia da rota', style: 'width:auto' });
+  dia.addEventListener('change', () => { if (dia.value) aplicar({ dia: dia.value }, dia, 'Dia da rota atualizado.'); });
   const fora = r.paradas.filter((p) => p.fora_do_horario).length;
   const google = linksGoogle(r.paradas.filter((p) => p.lat != null || p.endereco), r.partida);
   tela.className = 'larga';
   tela.replaceChildren(el('div.dupla', el('div.coluna',
     el('div', el('button.liso', { onclick: () => { E.rota = null; telaRotas(); } }, '← Rotas')),
-    el('div.entre', el('div', el('h1', r.nome),
+    el('div.entre', el('div', el('div.linha', { style: 'gap:6px' }, el('h1', r.nome), el('button.liso', { title: 'Dar outro nome à rota', onclick: () => {
+        const novo = prompt('Nome da rota', r.nome);
+        if (novo?.trim() && novo.trim() !== r.nome) aplicar({ nome: novo.trim() }, null, 'Rota renomeada.');
+      } }, 'Renomear')),
       el('p.suave', [dataBR(r.dia), plural(r.paradas.length, 'parada', 'paradas'), `${feitas} de ${entregas.length} entregues`,
         r.km ? `${r.trajeto_fonte === 'ruas' ? '' : 'cerca de '}${String(r.km).replace('.', ',')} km` : null,
         r.minutos ? `${tempoTexto(r.minutos * 60)} dirigindo` : null].filter(Boolean).join(' · ')),
@@ -771,7 +801,10 @@ async function telaRota(id) {
       r.atraso_min >= ATRASO_MIN ? el('p.pequeno', { style: 'color:var(--erro);font-weight:600' }, `Atrasada ${tempoTexto(r.atraso_min * 60)} em relação ao plano (saída às ${horaMin(r.saida_min)}).`) : null,
       r.estado === 'liberada' ? el('p.suave.pequeno', { id: 'posicao-texto' }, r.posicao ? `Entregador no mapa, posição ${haQuanto(r.posicao.em)}.` : 'O entregador ainda não compartilhou a posição.') : null),
       el('span.etiqueta' + (cor ? '.' + cor : ''), txt)),
-    el('div.acoes', entregador, r.ao_vivo || r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Saída às', saida), bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
+    el('div.acoes', entregador,
+      r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Dia', dia),
+      r.ao_vivo || r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Saída às', saida)),
+    el('div.acoes', bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
       el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho'),
       el('button.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
         if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;

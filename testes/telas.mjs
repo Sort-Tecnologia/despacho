@@ -162,6 +162,9 @@ try {
   await foto('12-entregador');
   await clicarTexto('.parada button', 'Registrar');
   await ate("document.querySelector('.folha')", 'folha de registro');
+  // atalho de quem recebeu: um toque escreve o papel e deixa o nome para completar
+  await clicarExato('.folha .filtros button', 'Recepção');
+  if ((await js("document.querySelector('.folha input[placeholder^=Nome]').value")) !== 'Recepção, ') erros.push('o atalho "Recepção" não preencheu quem recebeu');
   await foto('13-entregador-registrar');
   await clicarTexto('.opcoes button', 'Mudou de endereço');
   await foto('14-entregador-mudou');
