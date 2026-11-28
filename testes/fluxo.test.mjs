@@ -78,14 +78,17 @@ test('fluxo de uma campanha, do arquivo à entrega', async () => {
   await chamar('/api/locais', { metodo: 'POST', cookie, corpo: { nome: 'Base', lat: -7.22, lng: -35.89, partida: true } });
   assert.equal((await chamar(`/api/locais/${norte.id}`, { metodo: 'PATCH', cookie, corpo: { lat: 200, lng: 0 } })).status, 400);
 
-  // sem endereço confirmado não há rota
-  const semConfirmar = await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [norte.id, sul.id] } });
-  assert.equal(semConfirmar.status, 409);
+  // com ponto no mapa as entregas já estão prontas: endereço não conferido não trava a rota (quem confere é a entrega)
+  resumo = (await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ a_confirmar: resumo.a_confirmar, prontas: resumo.prontas }, { a_confirmar: 3, prontas: 3 });
+  assert.deepEqual((await chamar(`/api/operacoes/${op.id}/entregas?pendencia=pronta`, { cookie })).dados.map((e) => e.nome).sort(), ['Ana Um', 'Bruno Dois', 'Carla Três']);
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [] } })).status, 400);
 
-  // confirma o prédio inteiro de uma vez
+  // confirmar o prédio inteiro continua existindo, como informação
   assert.equal((await chamar(`/api/locais/${norte.id}/confirmar`, { metodo: 'POST', cookie, corpo: { operacao_id: op.id } })).dados.confirmados, 2);
   const ent = (await chamar('/api/entregadores', { metodo: 'POST', cookie, corpo: { nome: 'João Entregador' } })).dados;
-  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [norte.id, sul.id], entregador_id: ent.id } })).dados;
+  // a rota leva só a Clínica Norte; a Carla, do Hospital Sul, fica esperando
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [norte.id], entregador_id: ent.id } })).dados;
   assert.deepEqual({ entregas: rota.entregas, paradas: rota.paradas }, { entregas: 2, paradas: 1 });
   assert.ok(rota.km > 0);
 
@@ -292,7 +295,7 @@ test('parada com vários destinatários: registro de uma vez, posição no compr
   const predio = locais.find((l) => l.nome === 'Prédio do Lote'), casa = locais.find((l) => l.nome === 'Casa do Lote');
   await chamar(`/api/locais/${predio.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.2, lng: -35.9 } });
   await chamar(`/api/locais/${casa.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.21, lng: -35.91 } });
-  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-11', local_ids: [predio.id, casa.id], incluir_a_confirmar: true } })).dados;
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-11', local_ids: [predio.id, casa.id] } })).dados; // nenhum endereço conferido: sai em rota do mesmo jeito
   assert.equal(rota.entregas, 5);
   const codigo = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
   const vista = (await chamar(`/api/e/${codigo}`)).dados;

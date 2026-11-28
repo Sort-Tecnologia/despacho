@@ -64,7 +64,7 @@ export function situacao(e) {
   if (e.estado === 'cancelada') return ['Cancelada', ''];
   if (e.estado === 'falhou') return [DESFECHOS[e.desfecho] ?? 'Não entregue', 'erro'];
   if (!e.local_id) return ['Sem local', 'erro'];
-  if (e.endereco_estado !== 'confirmado') return ['A confirmar', 'alerta'];
+  if (e.local_com_ponto === false) return ['Sem ponto no mapa', 'alerta'];
   return ['Pronta', 'ok'];
 }
 

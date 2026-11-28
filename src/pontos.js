@@ -50,7 +50,7 @@ async function rodar(conta, op, t) {
   }
   if (t.montar) {
     try {
-      const r = await comConta(conta, (q) => R.criarRotasAutomaticas(q, op, { ...t.montar, incluir_a_confirmar: false }));
+      const r = await comConta(conta, (q) => R.criarRotasAutomaticas(q, op, t.montar));
       t.rotas = { quantas: r.rotas.length, entregas: r.rotas.reduce((s, x) => s + x.entregas, 0), fora: r.entregas_fora };
     } catch (e) {
       if (!(e instanceof R.Recusa)) throw e;

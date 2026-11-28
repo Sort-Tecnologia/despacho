@@ -165,7 +165,8 @@ export async function listarEntregas(q, operacaoId, f = {}) {
   if (f.busca && chave(f.busca)) { p.push(`%${chave(f.busca)}%`); onde.push(`(d.chave LIKE $${p.length} OR l.chave LIKE $${p.length})`); }
   if (f.pendencia === 'sem_local') onde.push("e.estado = 'pendente' AND e.local_id IS NULL");
   if (f.pendencia === 'a_confirmar') onde.push("e.estado = 'pendente' AND e.local_id IS NOT NULL AND en.estado IS DISTINCT FROM 'confirmado'");
-  if (f.pendencia === 'pronta') onde.push("e.estado = 'pendente' AND en.estado = 'confirmado'");
+  if (f.pendencia === 'pronta') onde.push("e.estado = 'pendente' AND l.lat IS NOT NULL");
+  if (f.pendencia === 'sem_ponto') onde.push("e.estado = 'pendente' AND e.local_id IS NOT NULL AND l.lat IS NULL");
   return q(`${SELECAO_ENTREGA} WHERE ${onde.join(' AND ')} ORDER BY e.posicao NULLS LAST, d.nome LIMIT 1000`, p);
 }
 
@@ -181,10 +182,11 @@ export async function resumoOperacao(q, operacaoId) {
             count(*) FILTER (WHERE e.estado = 'pendente') AS pendentes,
             count(*) FILTER (WHERE e.estado = 'pendente' AND e.local_id IS NULL) AS sem_local,
             count(*) FILTER (WHERE e.estado = 'pendente' AND e.local_id IS NOT NULL AND en.estado IS DISTINCT FROM 'confirmado') AS a_confirmar,
-            count(*) FILTER (WHERE e.estado = 'pendente' AND en.estado = 'confirmado') AS prontas,
+            count(*) FILTER (WHERE e.estado = 'pendente' AND l.lat IS NOT NULL) AS prontas,
             count(*) FILTER (WHERE e.estado = 'pendente' AND e.tentativas > 0) AS com_tentativa,
             coalesce(sum(e.quantidade) FILTER (WHERE e.estado NOT IN ('cancelada', 'falhou')), 0) AS volumes
        FROM entregas e
+       LEFT JOIN locais l ON l.id = e.local_id
        LEFT JOIN enderecos en ON en.destinatario_id = e.destinatario_id AND en.local_id = e.local_id
       WHERE e.operacao_id = $1`, [operacaoId]);
   const locais = await q.um(
@@ -201,7 +203,7 @@ export async function listarLocais(q, operacaoId) {
   return q(
     `SELECT l.id, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.nota, l.partida, l.ponto_aproximado, l.horarios,
             count(e.id) FILTER (WHERE e.estado = 'pendente') AS pendentes,
-            count(e.id) FILTER (WHERE e.estado = 'pendente' AND en.estado = 'confirmado') AS prontas,
+            count(e.id) FILTER (WHERE e.estado = 'pendente' AND l.lat IS NOT NULL) AS prontas,
             count(e.id) FILTER (WHERE e.estado = 'pendente' AND en.estado IS DISTINCT FROM 'confirmado') AS a_confirmar,
             count(e.id) FILTER (WHERE e.estado = 'em_rota') AS em_rota,
             count(e.id) FILTER (WHERE e.estado = 'entregue') AS entregues
@@ -573,9 +575,8 @@ export async function criarRota(q, operacaoId, d) {
   const pegas = await q(
     `UPDATE entregas e SET estado = 'em_rota', rota_id = $1
       WHERE e.operacao_id = $2 AND e.estado = 'pendente' AND e.local_id = ANY($3::bigint[])
-        AND ($4 OR EXISTS (SELECT 1 FROM enderecos en WHERE en.destinatario_id = e.destinatario_id AND en.local_id = e.local_id AND en.estado = 'confirmado'))
-    RETURNING e.local_id`, [rota.id, operacaoId, locais, !!d.incluir_a_confirmar]);
-  exigir(pegas.length, 'Nenhuma entrega pronta nesses locais. Confirme os endereços ou inclua os que estão a confirmar.', 409);
+    RETURNING e.local_id`, [rota.id, operacaoId, locais]);
+  exigir(pegas.length, 'Nenhuma entrega esperando nesses locais.', 409);
   const comEntrega = new Set(pegas.map((p) => p.local_id));
   const sequencia = (Array.isArray(d.ordem_pronta) ? d.ordem_pronta.map(Number) : locais).filter((id) => comEntrega.has(id));
   for (const [i, localId] of sequencia.entries()) await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [rota.id, localId, i + 1]);
@@ -600,14 +601,13 @@ export async function criarRotasAutomaticas(q, operacaoId, d) {
     `SELECT l.id, l.lat, l.lng, count(*) AS carga
        FROM entregas e JOIN locais l ON l.id = e.local_id
       WHERE e.operacao_id = $1 AND e.estado = 'pendente'
-        AND ($2 OR EXISTS (SELECT 1 FROM enderecos en WHERE en.destinatario_id = e.destinatario_id AND en.local_id = e.local_id AND en.estado = 'confirmado'))
-      GROUP BY l.id ORDER BY l.id`, [operacaoId, !!d.incluir_a_confirmar]);
+      GROUP BY l.id ORDER BY l.id`, [operacaoId]);
   const semPonto = locais.filter((l) => l.lat == null);
-  exigir(locais.length > semPonto.length, 'Nenhuma entrega pronta em local com ponto no mapa.', 409);
+  exigir(locais.length > semPonto.length, 'Nenhuma entrega esperando em local com ponto no mapa.', 409);
   const partida = await partidaAtual(q);
   const { grupos } = dividir(locais, partida, max, await custos(locais, partida));
   const rotas = [];
-  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, saida_min: d.saida_min, local_ids: g, ordem_pronta: g, incluir_a_confirmar: d.incluir_a_confirmar, entregador_id: null }));
+  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, saida_min: d.saida_min, local_ids: g, ordem_pronta: g, entregador_id: null }));
   return { rotas, locais_sem_ponto: semPonto.length, entregas_fora: semPonto.reduce((s, l) => s + l.carga, 0) };
 }
 

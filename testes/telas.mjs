@@ -140,7 +140,11 @@ try {
   await clicarTexto('#abas button', 'Rotas');
   await ate("document.querySelector('.lista .item')", 'lista de rotas');
   await foto('07-rotas');
-  await clicarTexto('button', 'Nova rota');
+  await clicarTexto('button', 'Montar rotas');
+  await ate("document.querySelector('.gaveta input[type=number]')", 'gaveta de montar rotas');
+  await foto('07b-montar-rotas');
+  await js("document.querySelector('.fundo-gaveta').click()");
+  await clicarTexto('button', 'Rota manual');
   await ate("document.querySelector('.gaveta input[type=date]')", 'gaveta da nova rota');
   await js("document.querySelector('.gaveta input[type=checkbox]').click()");
   await foto('08-nova-rota');
