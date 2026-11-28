@@ -138,8 +138,17 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
     endereço deixou de travar a rota (pronta = local com ponto no mapa); Início com três passos; "Montar rotas"
     como ação principal, já repartindo entre os entregadores; "Liberar rotas" em lote; "Mais opções" recolhendo o
     que se usa pouco nas gavetas; aviso de parada longe das outras. A limpeza dos dados de teste da campanha real
-    NÃO foi feita por mim (a proteção de permissões barrou, por ser destrutiva): o Davi faz pelo botão "Recomeçar
-    esta operação", no fim do Início. Há cópia do banco de antes em `dados/copias/`.
+    foi feita depois, com autorização expressa dele (item 11). Há cópia do banco de antes em `dados/copias/`.
+
+11. FEITO (27/11, a pedido do Davi): testes limpos da campanha (7 rotas de demonstração desfeitas, 2 registros
+    apagados) e pesquisa dos médicos sem local. A fonte que funcionou foi um diretório público que republica o
+    cadastro nacional de estabelecimentos (CNES) e abre a página de cada médico pelo CRM
+    (`dados/imago/diretorio-vinculos.mjs`, resultado em `dados/pesquisa-web/vinculos.json`). Dos 52 sem local: 11
+    ficaram com local definido, 17 com opções de um clique ("Outros endereços conhecidos" na entrega), 9 só
+    aparecem fora de Campina Grande, em clínica popular ou em unidade básica, e 15 não têm registro (4 deles sem
+    CRM na lista). Nada foi confirmado: os endereços entraram como herdados. A planilha de trabalho, com o telefone
+    de cada local, está na área de trabalho ("Despacho - médicos sem local (pesquisa).csv").
+    Campanha agora: 300 entregas, 252 prontas, 41 sem local, 7 locais sem ponto, nenhuma rota.
 
 Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 
