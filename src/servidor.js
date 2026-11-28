@@ -393,6 +393,19 @@ export const servidor = http.createServer((req, res) => {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Em produção a sessão não pode depender de um segredo criado no disco do contêiner (ele some a cada publicação).
   if (process.env.NODE_ENV === 'production' && !process.env.DESPACHO_SEGREDO) { console.error('Defina DESPACHO_SEGREDO (texto longo e aleatório) antes de subir em produção.'); process.exit(1); }
+  // DESPACHO_DB_ADMIN (endereço do superusuário do Postgres): primeira publicação num banco novo. O servidor cria
+  // os papéis e o banco antes de migrar. Depois da primeira subida a variável pode (e deve) ser apagada.
+  if (process.env.DESPACHO_DB_ADMIN) {
+    try {
+      const { prepararBanco } = await import('../banco/preparar.mjs');
+      const { URL_DONO, URL_APP } = await import('./banco.js');
+      const r = await prepararBanco({ admin: process.env.DESPACHO_DB_ADMIN, dono: URL_DONO, app: URL_APP });
+      console.log(`Banco "${r.banco}" ${r.criado ? 'criado' : 'conferido'}. Agora DESPACHO_DB_ADMIN pode ser apagada das variáveis do serviço.`);
+    } catch (e) {
+      console.error(`Não consegui preparar o banco: ${e.message}`);
+      process.exit(1);
+    }
+  }
   try {
     // DESPACHO_MIGRAR=1: aplica as migrações pendentes antes de atender (precisa de DESPACHO_DB_DONO)
     if (process.env.DESPACHO_MIGRAR === '1') { const feitas = await migrar(); if (feitas.length) console.log(`Migrações aplicadas: ${feitas.join(', ')}`); }

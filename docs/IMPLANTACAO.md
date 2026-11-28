@@ -5,12 +5,19 @@ Postgres. Sem https o navegador do celular não libera a localização nem o apl
 
 ## 1. Banco
 
-No Postgres da VPS (pode ser o mesmo servidor do Bistroo; o Despacho usa um banco próprio, `despacho`):
+O Despacho usa um Postgres só dele. No EasyPanel, dentro do projeto, crie um serviço do tipo **Postgres** (por
+exemplo `despacho-db`). Não precisa abrir porta para fora nem rodar nada nele: o próprio servidor do Despacho
+cria os papéis, o banco `despacho` e as tabelas na primeira subida.
 
-1. Abra `banco/producao/papeis.sql`, troque as duas senhas e rode como superusuário (`psql -f`).
-2. Guarde as senhas: elas entram nas variáveis do serviço, abaixo.
+Na aba de credenciais do serviço, anote o **endereço interno de conexão** (algo como
+`postgres://postgres:<senha>@<projeto>_despacho-db:5432/<banco>`). Ele entra na variável `DESPACHO_DB_ADMIN`,
+abaixo, e o trecho `<projeto>_despacho-db:5432` é o `<host do postgres>` das outras duas.
 
-As tabelas são criadas pelo próprio servidor na primeira subida (`DESPACHO_MIGRAR=1`).
+Escolha duas senhas novas, uma para cada papel (só letras e números, para não precisar de escape no endereço):
+`despacho_dono` aplica as migrações e `despacho_app` é o papel do servidor, sujeito ao isolamento por conta.
+
+Quem preferir preparar o banco à mão pode rodar `banco/producao/papeis.sql` como superusuário e deixar
+`DESPACHO_DB_ADMIN` vazia.
 
 ## 2. Serviço
 
@@ -19,6 +26,7 @@ No EasyPanel, crie um serviço do tipo "App" apontando para o repositório, com 
 | Variável | Valor |
 |---|---|
 | `PORT` | `3400` |
+| `DESPACHO_DB_ADMIN` | o endereço interno de conexão do serviço Postgres. Só para a primeira subida: depois que o log mostrar `Banco "despacho" criado`, apague esta variável |
 | `DESPACHO_DB_DONO` | `postgres://despacho_dono:<senha>@<host do postgres>:5432/despacho` |
 | `DESPACHO_DB_APP` | `postgres://despacho_app:<senha>@<host do postgres>:5432/despacho` |
 | `DESPACHO_MIGRAR` | `1` (aplica as migrações pendentes a cada subida) |
@@ -30,7 +38,9 @@ No EasyPanel, crie um serviço do tipo "App" apontando para o repositório, com 
 
 - Porta do serviço: `3400`. Verificação de saúde: `GET /saude`.
 - Volume: monte um volume em `/app/dados` (fotos de comprovante). Sem volume, as fotos somem a cada publicação.
-- Domínio: aponte um registro `A` para a VPS e ative o https no EasyPanel (Let's Encrypt).
+- Domínio: para começar serve o endereço que o EasyPanel dá ao serviço (aba Domínios, já com https). Para um
+  endereço próprio, aponte um registro `A` para a VPS, cadastre o domínio no serviço (o EasyPanel emite o
+  certificado) e troque `DESPACHO_URL`.
 
 ## 3. Primeira conta
 
@@ -49,7 +59,8 @@ A campanha montada no computador (médicos, locais, pontos, rotas) está no banc
 ```bash
 # no computador
 pg_dump --data-only --schema=despacho "postgres://despacho_dono:dev@localhost:5433/despacho" > despacho-dados.sql
-# na VPS, depois de o servidor ter subido uma vez (tabelas criadas)
+# na VPS, depois de o servidor ter subido uma vez (tabelas criadas). O Postgres do EasyPanel só atende por dentro
+# da VPS: para rodar isto do computador, exponha a porta do serviço Postgres durante a carga e feche em seguida.
 psql "postgres://despacho_dono:<senha>@<host>:5432/despacho" < despacho-dados.sql
 ```
 
