@@ -238,6 +238,16 @@ try {
   await ate(`document.querySelector('.mapa.alto .pino.entregador').closest('.leaflet-marker-icon').style.transform !== ${JSON.stringify(antes)}`, 'pino do entregador andar com a posição nova');
   await foto('20-rota-ao-vivo');
 
+  // ── link do entregador: fica numa gaveta e continua lá depois dos avisos ao vivo ──
+  await clicarExato('.acoes button', 'Link do entregador');
+  await ate("document.querySelector('.gaveta input[readonly]')?.value.includes('/m/')", 'link do aplicativo na gaveta do entregador');
+  await clicarExato('.gaveta button', 'Gerar link só desta rota');
+  await ate("[...document.querySelectorAll('.gaveta input[readonly]')].some((i) => i.value.includes('/e/'))", 'link avulso da rota na gaveta');
+  await espera(1500); // tempo de sobra para o aviso ao vivo redesenhar a tela de trás
+  if (!(await js("[...document.querySelectorAll('.gaveta input[readonly]')].length === 2"))) erros.push('os links do entregador sumiram da gaveta');
+  await foto('30-link-entregador');
+  await js("document.querySelector('.fundo-gaveta').click()");
+
   // ── entregadores, resultados e link de acompanhamento ──
   await js("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('← Rotas')).click()");
   await ate("[...document.querySelectorAll('button')].some((b) => b.textContent === 'Entregadores')", 'botão de entregadores');

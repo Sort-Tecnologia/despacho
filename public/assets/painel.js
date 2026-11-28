@@ -514,15 +514,10 @@ async function gavetaEntregadores() {
   const caixaApp = el('div');
   const mostrarApp = (g, trocar = false) => agir(null, async () => {
     const { link } = await api(`/api/entregadores/${g.id}/link`, { metodo: 'POST', corpo: { trocar } });
-    const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
-    const fone = g.telefone ? '55' + g.telefone.replace(/\D/g, '').replace(/^55/, '') : '';
     caixaApp.replaceChildren(el('div.cartao.pilha', { style: 'margin-bottom:18px' },
       el('div', el('h3', `Aplicativo de ${g.nome}`), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'Envie este link uma vez. Ele abre no celular, sem senha, e pode ser instalado. As rotas liberadas para o entregador aparecem lá sozinhas.')),
-      campoLink,
-      el('div.linha',
-        el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
-        el('a.botao', { href: `https://wa.me/${fone}?text=${encodeURIComponent(`Seu aplicativo de entregas: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'),
-        el('button.liso.perigo', { onclick: () => confirm(`Trocar o link de ${g.nome}? O aplicativo que ele já instalou para de funcionar.`) && mostrarApp(g, true) }, 'Trocar link'))));
+      blocoLink(link, 'Seu aplicativo de entregas', g.telefone),
+      el('div', el('button.liso.perigo', { onclick: () => confirm(`Trocar o link de ${g.nome}? O aplicativo que ele já instalou para de funcionar.`) && mostrarApp(g, true) }, 'Trocar link'))));
     if (trocar) recado('Link trocado. O anterior não funciona mais.');
   });
   abrirGaveta('Entregadores', el('div',
@@ -613,6 +608,39 @@ async function gavetaNovaRota() {
   desenharLocais();
 }
 
+/** Um endereço para copiar ou mandar pelo WhatsApp. */
+function blocoLink(link, texto, telefone = '') {
+  const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
+  const fone = telefone ? '55' + telefone.replace(/\D/g, '').replace(/^55/, '') : '';
+  return el('div.pilha', campoLink, el('div.linha',
+    el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
+    el('a.botao', { href: `https://wa.me/${fone}?text=${encodeURIComponent(`${texto}: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp')));
+}
+
+/**
+ * Como o entregador recebe a rota. Com entregador definido, o caminho é o aplicativo dele (endereço fixo, que
+ * mostra todas as rotas liberadas para ele). O link avulso mostra só esta rota e serve para quem não usa o aplicativo.
+ */
+async function gavetaLinkEntregador(r) {
+  const entregadores = r.entregador_id ? await api('/api/entregadores') : [];
+  const g = entregadores.find((x) => x.id === r.entregador_id);
+  const app = g ? (await api(`/api/entregadores/${g.id}/link`, { metodo: 'POST', corpo: {} })).link : null;
+  const caixaAvulso = el('div');
+  const bAvulso = el('button', { onclick: () => agir(bAvulso, async () => {
+    const { link } = await api(`/api/rotas/${r.id}/link`, { metodo: 'POST' });
+    caixaAvulso.replaceChildren(blocoLink(link, `Rota ${r.nome} (${dataBR(r.dia)})`, g?.telefone));
+    bAvulso.textContent = 'Gerar outro link desta rota';
+  }) }, 'Gerar link só desta rota');
+  abrirGaveta('Link do entregador', el('div',
+    app ? el('div.pilha',
+      el('div', el('h3', `Aplicativo de ${g.nome}`), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'É o endereço fixo dele: abre no celular sem senha, pode ser instalado e mostra as rotas liberadas para ele. Esta rota já está lá. Envie uma vez só.')),
+      blocoLink(app, 'Seu aplicativo de entregas', g.telefone))
+      : el('p.aviso', 'Esta rota está sem entregador. Escolha o entregador na tela da rota para usar o aplicativo dele, ou gere abaixo um link só desta rota.'),
+    el('div.secao', el('h3', 'Link só desta rota'),
+      el('p.suave.pequeno', { style: 'margin:4px 0 12px' }, 'Para quem não usa o aplicativo. Abre sem senha e mostra apenas esta rota. Gerar outro invalida o anterior.'),
+      el('div.pilha', caixaAvulso, el('div', bAvulso)))));
+}
+
 async function telaRota(id) {
   const [r, rotas, entregadores] = await Promise.all([api(`/api/rotas/${id}`), api(`/api/operacoes/${E.op}/rotas`), api('/api/entregadores')]);
   const [txt, cor] = ESTADO_ROTA[r.estado];
@@ -620,16 +648,13 @@ async function telaRota(id) {
   const feitas = entregas.filter((e) => e.estado === 'entregue').length;
   const aplicar = (corpo, botao, msg) => agir(botao, async () => { await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo }); if (msg) recado(msg); telaRota(id); });
   const mover = (i, d) => { const ordem = r.paradas.map((p) => p.local_id); [ordem[i], ordem[i + d]] = [ordem[i + d], ordem[i]]; aplicar({ ordem }); };
-  const caixaLink = el('div');
+  // Liberar a rota e entregar o link ao entregador. Tudo numa gaveta: a tela de trás é redesenhada a cada aviso ao
+  // vivo (inclusive o da própria liberação), e o link não pode sumir junto.
   const bLink = el('button.principal', { onclick: () => agir(bLink, async () => {
-    if (r.estado !== 'montando' && !confirm('Gerar outro link invalida o anterior. Continuar?')) return;
-    const { link } = await api(`/api/rotas/${id}/link`, { metodo: 'POST' });
-    const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
-    caixaLink.replaceChildren(el('div.cartao.pilha', el('p', r.entregador ? `Rota liberada. Se ${r.entregador} usa o aplicativo, ela já apareceu para ele. Este link avulso mostra só esta rota e serve para quem não tem o aplicativo.` : 'Envie este link para o entregador. Ele abre no celular, sem senha, e mostra só esta rota.'), campoLink,
-      el('div.linha',
-        el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
-        el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(`Rota ${r.nome} (${dataBR(r.dia)}): ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'))));
-  }) }, r.estado === 'montando' ? 'Liberar e gerar link do entregador' : 'Gerar novo link');
+    if (r.estado === 'montando') { await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo: { estado: 'liberada' } }); recado('Rota liberada.'); }
+    await gavetaLinkEntregador(r);
+    telaRota(id);
+  }) }, r.estado === 'montando' ? 'Liberar rota' : 'Link do entregador');
   const caixaMapa = el('div.mapa.alto');
   const marcadores = []; // pino de cada parada, na ordem: passar o mouse na parada destaca o pino
   const semPonto = r.paradas.filter((p) => p.lat == null).length;
@@ -690,7 +715,6 @@ async function telaRota(id) {
         if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;
         await api(`/api/rotas/${id}`, { metodo: 'DELETE' }); recado('Rota desfeita.'); E.rota = null; telaRotas();
       }) }, 'Desfazer rota')),
-    caixaLink,
     r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
     semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
     r.partida ? null : el('p.aviso', 'Sem ponto de partida definido: a ordem começa pela primeira parada. Marque o local de saída em Locais.'),
