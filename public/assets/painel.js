@@ -1,0 +1,742 @@
+// Painel do Despacho: Início (o que falta fazer), Entregas, Locais e Rotas.
+import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, horaDaqui, distanciaTexto } from '/assets/comum.js';
+
+const E = { ops: [], op: null, aba: 'inicio', filtro: '', busca: '', filtroLocais: 'com', rota: null, vistas: {}, aoPosicao: null };
+const tela = document.getElementById('tela');
+const gavetaRaiz = document.getElementById('gaveta-raiz');
+const L = window.L;
+
+// ── moldura ─────────────────────────────────────────────────────────────────
+function abrirGaveta(titulo, corpo) {
+  fecharGaveta();
+  const fundo = el('div.fundo-gaveta', { onclick: fecharGaveta });
+  const g = el('aside.gaveta', { role: 'dialog', 'aria-label': titulo },
+    el('div.entre', el('h2', titulo), el('button.liso', { onclick: fecharGaveta, 'aria-label': 'Fechar' }, 'Fechar')), corpo);
+  gavetaRaiz.append(fundo, g);
+  return g;
+}
+function fecharGaveta() { gavetaRaiz.replaceChildren(); }
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') fecharGaveta(); });
+
+function irPara(aba, extra = {}) {
+  Object.assign(E, { aba, rota: null, aoPosicao: null }, extra);
+  for (const b of document.querySelectorAll('#abas button')) b.setAttribute('aria-selected', String(b.dataset.aba === aba));
+  desenhar();
+}
+const desenhar = () => agir(null, async () => {
+  if (!E.op) return telaSemOperacao();
+  await ({ inicio: telaInicio, entregas: telaEntregas, locais: telaLocais, rotas: telaRotas, resultados: telaResultados })[E.aba]();
+});
+const campo = (rotulo, entrada) => el('div.campo', el('label', rotulo), entrada);
+
+async function carregarOperacoes(escolher) {
+  E.ops = await api('/api/operacoes');
+  const guardada = Number(localStorage.getItem('despacho.op'));
+  E.op = escolher ?? (E.ops.find((o) => o.id === guardada) ?? E.ops[0])?.id ?? null;
+  const sel = document.getElementById('operacao');
+  sel.replaceChildren(...E.ops.map((o) => el('option', { value: o.id, selected: o.id === E.op }, o.nome)));
+  sel.hidden = !E.ops.length;
+}
+document.getElementById('operacao').addEventListener('change', (ev) => { E.op = Number(ev.target.value); localStorage.setItem('despacho.op', E.op); irPara('inicio'); });
+document.getElementById('abas').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) irPara(b.dataset.aba, { filtro: '', busca: '' }); });
+document.getElementById('sair').addEventListener('click', async () => { await api('/api/sair', { metodo: 'POST' }); location.href = '/'; });
+document.getElementById('nova-operacao').addEventListener('click', () => gavetaNovaOperacao());
+
+function gavetaNovaOperacao() {
+  const nome = el('input', { placeholder: 'Ex.: Vinhos 2026', maxlength: 80 });
+  const criar = el('button.principal', { onclick: () => agir(criar, async () => {
+    const o = await api('/api/operacoes', { metodo: 'POST', corpo: { nome: nome.value } });
+    fecharGaveta();
+    await carregarOperacoes(o.id);
+    localStorage.setItem('despacho.op', o.id);
+    irPara('inicio');
+  }) }, 'Criar');
+  abrirGaveta('Nova operação', el('div', el('p.suave', { style: 'margin-bottom:14px' }, 'Uma operação é um conjunto de entregas: a campanha de um ano, por exemplo.'), campo('Nome', nome), criar));
+  nome.focus();
+}
+function telaSemOperacao() {
+  tela.replaceChildren(el('div.cartao.pilha', el('h1', 'Comece criando a primeira operação'),
+    el('p.suave', 'Uma operação reúne as entregas de uma campanha. Depois de criar, você importa a lista de destinatários.'),
+    el('div', el('button.principal', { onclick: gavetaNovaOperacao }, 'Criar operação'))));
+}
+
+// ── Início ──────────────────────────────────────────────────────────────────
+async function telaInicio() {
+  const r = await api(`/api/operacoes/${E.op}/resumo`);
+  const n = r.entregas, validas = n.total - n.canceladas;
+  if (!n.total) {
+    return tela.replaceChildren(el('div.pilha', el('h1', r.operacao.nome), cartaoImportar('Esta operação ainda não tem entregas. Importe a lista para começar.')));
+  }
+  const passo = (num, texto, acao, rotulo) => el('button.passo' + (num ? '' : '.feito'), { onclick: num ? acao : null, disabled: !num },
+    el('span.n.num', num), el('span', texto), num ? el('span.seta', rotulo + ' →') : el('span.seta', 'feito'));
+  tela.replaceChildren(el('div.pilha',
+    el('h1', r.operacao.nome),
+    el('div.cartao.pilha',
+      el('div.entre', el('div', el('span.numero.num', n.entregues), el('span.suave', ` de ${validas} entregues`)), el('span.suave.num', validas ? `${Math.round((100 * n.entregues) / validas)}%` : '')),
+      el('div.barra', el('i', { style: `width:${validas ? (100 * n.entregues) / validas : 0}%` }))),
+    el('div.grade',
+      el('div.cartao', el('div.numero.num', n.em_rota), el('div.suave', 'em rota')),
+      el('div.cartao', el('div.numero.num', n.pendentes), el('div.suave', 'aguardando')),
+      el('div.cartao', el('div.numero.num', n.falharam), el('div.suave', 'não entregues'))),
+    el('h2', { style: 'margin-top:8px' }, 'O que falta fazer'),
+    passo(n.sem_local, n.sem_local === 1 ? 'entrega sem local definido' : 'entregas sem local definido', () => irPara('entregas', { filtro: 'sem_local' }), 'Definir'),
+    passo(n.a_confirmar, n.a_confirmar === 1 ? 'endereço a confirmar' : 'endereços a confirmar', () => irPara('locais', { filtroLocais: 'confirmar' }), 'Confirmar'),
+    passo(r.locais.sem_ponto, r.locais.sem_ponto === 1 ? 'local sem ponto no mapa' : 'locais sem ponto no mapa', () => irPara('locais', { filtroLocais: 'sem_ponto' }), 'Marcar'),
+    passo(n.prontas, n.prontas === 1 ? 'entrega pronta para sair' : 'entregas prontas para sair', () => irPara('rotas', { nova: true }), 'Montar rota'),
+    n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null));
+}
+
+function cartaoImportar(texto) {
+  const arquivo = el('input', { type: 'file', accept: '.csv,text/csv' });
+  const saida = el('div');
+  const enviar = el('button.principal', { onclick: () => agir(enviar, async () => {
+    if (!arquivo.files[0]) throw new Error('Escolha o arquivo.');
+    const r = await api(`/api/operacoes/${E.op}/importar`, { metodo: 'POST', corpo: { csv: await arquivo.files[0].text() } });
+    saida.replaceChildren(el('p.aviso.ok', `${plural(r.entregas, 'entrega criada', 'entregas criadas')}. ${r.destinatarios_novos} destinatários novos, ${r.locais_novos} locais novos, ${r.com_endereco_do_cadastro} com endereço aproveitado do cadastro, ${r.sem_local} sem local${r.ja_estavam ? `, ${r.ja_estavam} já estavam na lista` : ''}.`));
+    await carregarOperacoes(E.op);
+    setTimeout(desenhar, 1800);
+  }) }, 'Importar');
+  return el('div.cartao.pilha', el('h2', 'Importar lista'), el('p.suave', texto),
+    el('p.suave.pequeno', 'Arquivo CSV com a coluna "nome". Colunas opcionais: documento, local, complemento, endereco, cidade, posicao, pontos, origem, observacao, quantidade. Quem já está no cadastro e vem sem local recebe o endereço conhecido.'),
+    arquivo, el('div', enviar), saida);
+}
+
+// ── Entregas ────────────────────────────────────────────────────────────────
+const FILTROS = [['', 'Todas'], ['sem_local', 'Sem local'], ['a_confirmar', 'A confirmar'], ['pronta', 'Prontas'], ['em_rota', 'Em rota'], ['entregue', 'Entregues'], ['falhou', 'Não entregues']];
+
+async function telaEntregas() {
+  const p = new URLSearchParams();
+  if (['sem_local', 'a_confirmar', 'pronta'].includes(E.filtro)) p.set('pendencia', E.filtro);
+  else if (E.filtro) p.set('estado', E.filtro);
+  if (E.busca) p.set('busca', E.busca);
+  const lista = await api(`/api/operacoes/${E.op}/entregas?${p}`);
+  const busca = el('input', { type: 'search', placeholder: 'Buscar por nome ou local', value: E.busca, 'aria-label': 'Buscar' });
+  let espera;
+  busca.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(() => { E.busca = busca.value; telaEntregas().then(() => { const b = tela.querySelector('input[type=search]'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }); }, 300); });
+  tela.replaceChildren(el('div.pilha',
+    el('div.entre', el('h1', 'Entregas'), el('div.linha', botaoPlanilha(),
+      el('button', { onclick: () => abrirGaveta('Importar lista', cartaoImportar('As linhas de quem já está nesta operação são ignoradas.')) }, 'Importar lista'))),
+    busca,
+    el('div.filtros', FILTROS.map(([v, t]) => el('button', { 'aria-pressed': String(E.filtro === v), onclick: () => { E.filtro = v; telaEntregas(); } }, t))),
+    el('p.suave.pequeno', plural(lista.length, 'entrega', 'entregas')),
+    lista.length ? el('div.lista', lista.map(itemEntrega)) : el('div.lista', el('div.vazio', 'Nenhuma entrega com esse filtro.'))));
+}
+/** A operação inteira numa planilha (abre no Excel): situação, quem recebeu, quando, quem registrou. */
+const botaoPlanilha = () => el('a.botao', { href: `/api/operacoes/${E.op}/planilha`, download: '' }, 'Baixar planilha');
+
+function itemEntrega(e) {
+  const [texto, cor] = situacao(e);
+  return el('button.item', { onclick: () => gavetaEntrega(e.id) },
+    el('div.corpo', el('div.titulo', e.nome), el('div.sub', [e.local_nome ?? 'Sem local', e.complemento].filter(Boolean).join(' · '))),
+    el('span.etiqueta' + (cor ? '.' + cor : ''), texto));
+}
+
+async function gavetaEntrega(id) {
+  const [e, locais] = await Promise.all([api(`/api/entregas/${id}`), api(`/api/operacoes/${E.op}/locais`)]);
+  const [texto, cor] = situacao(e);
+  const salvar = (corpo, botao, depois = 'Salvo.') => agir(botao, async () => { await api(`/api/entregas/${id}`, { metodo: 'PATCH', corpo }); recado(depois); desenhar(); gavetaEntrega(id); });
+  const pendente = e.estado === 'pendente';
+  const aberta = pendente || e.estado === 'em_rota';
+
+  const local = el('input', { list: 'lista-locais', value: e.local_nome ?? '', placeholder: 'Nome do prédio, clínica ou endereço', disabled: !pendente });
+  const complemento = el('input', { value: e.complemento, placeholder: 'Andar, sala, quem recebe', disabled: !pendente });
+  const outros = e.enderecos.filter((x) => x.local_id !== e.local_id && x.estado !== 'falhou');
+  const falhos = e.enderecos.filter((x) => x.estado === 'falhou');
+  const bSalvarLocal = el('button.principal', { onclick: () => salvar(local.value.trim() ? { local_nome: local.value, complemento: complemento.value } : { local_id: null }, bSalvarLocal, 'Local salvo.') }, 'Salvar local');
+  const bConfirmar = el('button', { onclick: () => salvar({ confirmar_endereco: true }, bConfirmar, 'Endereço confirmado.') }, 'Confirmar endereço');
+
+  const desfecho = el('select', Object.entries(DESFECHOS).map(([v, t]) => el('option', { value: v }, t)));
+  const recebido = el('input', { placeholder: 'Quem recebeu' });
+  const obsDesfecho = el('input', { placeholder: 'Observação (opcional)' });
+  const bDesfecho = el('button', { onclick: () => agir(bDesfecho, async () => {
+    await api(`/api/entregas/${id}/desfecho`, { metodo: 'POST', corpo: { desfecho: desfecho.value, recebido_por: recebido.value, observacao: obsDesfecho.value } });
+    recado('Resultado registrado.'); desenhar(); gavetaEntrega(id);
+  }) }, 'Registrar');
+
+  const quantidade = el('input', { type: 'number', min: 1, value: e.quantidade, style: 'max-width:110px' });
+  const obs = el('textarea', { rows: 2 }, e.observacao);
+  const bDetalhes = el('button', { onclick: () => salvar({ quantidade: Number(quantidade.value), observacao: obs.value }, bDetalhes) }, 'Salvar');
+
+  const caixaAcompanhamento = el('div');
+  const bAcompanhamento = el('button', { onclick: () => agir(bAcompanhamento, async () => {
+    const { link } = await api(`/api/entregas/${id}/acompanhamento`, { metodo: 'POST' });
+    const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
+    caixaAcompanhamento.replaceChildren(el('div.pilha', { style: 'margin-bottom:10px' }, campoLink, el('div.linha',
+      el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
+      el('a.botao', { href: `https://wa.me/${e.telefone ? '55' + e.telefone.replace(/\D/g, '') : ''}?text=${encodeURIComponent(`Acompanhe sua entrega: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'))));
+    bAcompanhamento.textContent = 'Gerar outro link';
+  }) }, 'Gerar link de acompanhamento');
+
+  abrirGaveta(e.nome, el('div',
+    el('div.linha', el('span.etiqueta' + (cor ? '.' + cor : ''), texto), e.situacao === 'nao_atende' ? el('span.etiqueta.erro', 'Não atende mais') : null),
+    el('p.suave.pequeno', { style: 'margin-top:8px' }, [e.documento && `Documento ${e.documento}`, e.posicao && `${e.posicao}º da lista`, e.pontos && `${e.pontos} pontos`, e.origem].filter(Boolean).join(' · ')),
+    e.estado === 'entregue' ? el('p', { style: 'margin-top:10px' }, `Recebido por ${e.recebido_por} em ${horaBR(e.entregue_em)}.`, e.foto ? el('span', ' ', el('a', { href: `/arquivos/${e.foto}`, target: '_blank', rel: 'noopener' }, 'Ver foto')) : null) : null,
+
+    el('div.secao',
+      el('h3', { style: 'margin-bottom:10px' }, 'Onde entregar'),
+      el('datalist', { id: 'lista-locais' }, locais.map((l) => el('option', { value: l.nome }))),
+      campo('Local', local), campo('Complemento', complemento),
+      pendente ? el('div.linha', bSalvarLocal, e.local_id && e.endereco_estado !== 'confirmado' ? bConfirmar : null) : el('p.suave.pequeno', 'O local só muda enquanto a entrega está pendente.'),
+      outros.length && pendente ? el('div', { style: 'margin-top:12px' }, el('label', 'Outros endereços conhecidos'),
+        el('div.filtros', outros.map((x) => el('button', { onclick: () => { local.value = x.local_nome; complemento.value = x.complemento; } }, `${x.local_nome}${x.estado === 'confirmado' ? ' (confirmado)' : ''}`)))) : null,
+      falhos.length ? el('p.suave.pequeno', { style: 'margin-top:10px' }, `Não está mais em: ${falhos.map((x) => x.local_nome).join(', ')}.`) : null),
+
+    aberta ? el('div.secao', el('h3', { style: 'margin-bottom:10px' }, 'Registrar resultado'),
+      el('p.suave.pequeno', { style: 'margin-bottom:10px' }, 'Use quando a entrega foi feita fora de uma rota, ou para corrigir o que o entregador não registrou.'),
+      campo('O que aconteceu', desfecho), campo('Recebido por', recebido), campo('Observação', obsDesfecho), bDesfecho) : null,
+
+    el('div.secao', el('h3', { style: 'margin-bottom:10px' }, 'Detalhes'), campo('Quantidade', quantidade), campo('Observação', obs), bDetalhes),
+
+    el('div.secao', el('h3', { style: 'margin-bottom:8px' }, 'Acompanhamento'),
+      el('p.suave.pequeno', { style: 'margin-bottom:10px' }, 'Um link para quem recebe ver a situação da entrega e, com o entregador na rua, a previsão de chegada. Abre sem senha e mostra só esta entrega.'),
+      caixaAcompanhamento, bAcompanhamento),
+
+    el('div.secao', el('div.linha',
+      aberta ? el('button.perigo', { onclick: (ev) => confirm('Tirar esta entrega da lista?') && salvar({ estado: 'cancelada' }, ev.currentTarget, 'Entrega cancelada.') }, 'Cancelar entrega') : null,
+      !aberta ? el('button', { onclick: (ev) => salvar({ estado: 'pendente' }, ev.currentTarget, 'Entrega reaberta.') }, 'Reabrir entrega') : null)),
+
+    e.eventos.length ? el('div.secao', el('h3', { style: 'margin-bottom:8px' }, 'Histórico'),
+      e.eventos.map((v) => el('p.pequeno.suave', `${horaBR(v.em)} · ${textoEvento(v)}${v.autor ? ` · ${v.autor}` : ''}`))) : null));
+}
+function textoEvento(v) {
+  const d = v.detalhe ?? {};
+  if (v.tipo === 'desfecho') return [DESFECHOS[d.desfecho], d.recebido_por && `recebido por ${d.recebido_por}`, d.observacao,
+    d.distancia_m != null ? `registrado a ${distanciaTexto(d.distancia_m)} do local` : d.posicao ? 'posição do celular registrada' : null].filter(Boolean).join(', ');
+  return ({ mudanca_local: 'Local alterado', confirmacao: 'Endereço confirmado', cancelamento: 'Cancelada', reabertura: 'Reaberta' })[v.tipo] ?? v.tipo;
+}
+
+// ── Locais ──────────────────────────────────────────────────────────────────
+async function telaLocais() {
+  const todos = await api(`/api/operacoes/${E.op}/locais`);
+  const filtros = [['com', 'Com entregas'], ['confirmar', 'A confirmar'], ['sem_ponto', 'Sem ponto no mapa'], ['todos', 'Todos']];
+  const passa = { com: (l) => l.pendentes + l.em_rota > 0 || l.partida, confirmar: (l) => l.a_confirmar > 0, sem_ponto: (l) => l.lat == null && l.pendentes + l.em_rota > 0, todos: () => true }[E.filtroLocais];
+  const lista = todos.filter(passa);
+  const alternar = el('div.alternar', [['', 'Lista'], ['mapa', 'Mapa']].map(([v, t]) => el('button', { 'aria-pressed': String((E.locaisMapa ? 'mapa' : '') === v), onclick: () => { E.locaisMapa = v === 'mapa'; telaLocais(); } }, t)));
+  const cabecalho = [
+    el('div.entre', el('h1', 'Locais'), el('div.linha', alternar, el('button', { onclick: () => gavetaLocal(null, todos) }, 'Novo local'))),
+    todos.some((l) => l.partida) ? null : el('p.aviso', 'Nenhum local está marcado como ponto de partida. Abra o local de onde as rotas saem e marque a opção, para a ordem das paradas começar dali.'),
+    el('div.filtros', filtros.map(([v, t]) => el('button', { 'aria-pressed': String(E.filtroLocais === v), onclick: () => { E.filtroLocais = v; telaLocais(); } }, t))),
+  ];
+  if (E.locaisMapa) {
+    // Mapa: todos os locais do filtro de uma vez, para ver de relance quem está fora do lugar. Clicar abre o local.
+    const comPonto = lista.filter((l) => l.lat != null), semPonto = lista.length - comPonto.length;
+    const caixa = el('div.mapa.grande');
+    tela.replaceChildren(el('div.pilha', cabecalho,
+      el('div.entre', el('p.suave.pequeno', `${plural(comPonto.length, 'local', 'locais')} no mapa${semPonto ? `, ${semPonto} sem ponto (aparecem só na lista)` : ''}`),
+        el('div.legenda', el('span', el('i', { style: 'background:#16202c' }), 'Partida'), el('span', el('i', { style: 'background:#1d4f91' }), 'Ponto certo'), el('span', el('i.aproximado', { style: 'background:#a86400' }), 'Ponto aproximado'))),
+      caixa));
+    if (!comPonto.length) { caixa.replaceWith(el('div.lista', el('div.vazio', 'Nenhum local com ponto neste filtro.'))); return; }
+    const mapa = mapaBase(caixa, [0, 0], 13);
+    const itens = comPonto.map((l) => {
+      const total = l.pendentes + l.em_rota;
+      const m = L.marker([l.lat, l.lng], { icon: pino(l.partida ? 'S' : total || '', l.partida ? '#16202c' : l.ponto_aproximado ? '#a86400' : '#1d4f91', l.ponto_aproximado) })
+        .bindTooltip(`${l.nome}${total ? ` · ${plural(total, 'entrega', 'entregas')}` : ''}${l.ponto_aproximado ? ' · ponto aproximado' : ''}`)
+        .on('click', () => gavetaLocal(l, todos)).addTo(mapa);
+      return { marcador: m, lat: l.lat, lng: l.lng };
+    });
+    // enquadra o miolo: um local distante (outra cidade) não pode encolher o mapa inteiro
+    const lats = comPonto.map((l) => l.lat).sort((a, b) => a - b), lngs = comPonto.map((l) => l.lng).sort((a, b) => a - b);
+    const corte = (v, f) => v[Math.min(v.length - 1, Math.max(0, Math.round(f * (v.length - 1))))];
+    mapa.fitBounds(L.latLngBounds([corte(lats, 0.03), corte(lngs, 0.03)], [corte(lats, 0.97), corte(lngs, 0.97)]).pad(0.12), { animate: false });
+    espalhar(mapa, itens);
+    return;
+  }
+  tela.replaceChildren(el('div.pilha', cabecalho,
+    el('p.suave.pequeno', plural(lista.length, 'local', 'locais')),
+    lista.length ? el('div.lista', lista.map((l) => el('button.item', { onclick: () => gavetaLocal(l, todos) },
+      el('div.corpo', el('div.titulo', l.nome), el('div.sub', [l.endereco, l.cidade].filter(Boolean).join(' · ') || 'Sem endereço escrito')),
+      l.partida ? el('span.etiqueta.marca', 'Partida') : null,
+      l.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : l.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null,
+      l.nota ? el('span.etiqueta', 'Tem anotação') : null,
+      l.em_rota ? el('span.etiqueta.marca', `${l.em_rota} em rota`) : null,
+      l.a_confirmar ? el('span.etiqueta.alerta', `${l.a_confirmar} a confirmar`) : null,
+      l.prontas ? el('span.etiqueta.ok', plural(l.prontas, 'pronta', 'prontas')) : null)))
+      : el('div.lista', el('div.vazio', 'Nenhum local com esse filtro.'))));
+}
+
+function mapaBase(caixa, centro, zoom = 14) {
+  const m = L.map(caixa, { attributionControl: true }).setView(centro, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+  setTimeout(() => m.invalidateSize(), 60);
+  return m;
+}
+// Pino redondo com número. Ponto aproximado ganha contorno tracejado, para se ver no mapa o que é estimativa.
+// `pequeno`: sem número, para mapas com muitos pinos (a visão geral das rotas).
+const pino = (texto, cor = '#1d4f91', aproximado = false, pequeno = false) => L.divIcon({ className: '', iconSize: pequeno ? [18, 18] : [28, 28], iconAnchor: pequeno ? [9, 9] : [14, 14],
+  html: `<div class="pino${aproximado ? ' aproximado' : ''}${pequeno ? ' pequeno' : ''}" style="background:${cor}">${texto}</div>` });
+/**
+ * Enquadra o mapa. Na primeira vez usa os limites dados; depois que a pessoa mexeu no mapa, um redesenho da mesma
+ * tela (chega um aviso ao vivo) volta para onde ela estava, em vez de pular de novo para o enquadramento inicial.
+ */
+function enquadrar(mapa, chave, limites) {
+  const v = E.vistas[chave];
+  if (v) mapa.setView(v.c, v.z, { animate: false });
+  else mapa.fitBounds(limites, { animate: false });
+  setTimeout(() => mapa.on('moveend', () => { const c = mapa.getCenter(); E.vistas[chave] = { c: [c.lat, c.lng], z: mapa.getZoom() }; }), 400);
+}
+// Pino do entregador: quadrado, com um anel pulsando, para não se confundir com parada.
+const pinoEntregador = (cor, letra) => L.divIcon({ className: '', iconSize: [32, 32], iconAnchor: [16, 16],
+  html: `<div class="pino entregador" style="background:${cor}">${letra}</div>` });
+const inicial = (nome) => (nome ?? 'E').trim().charAt(0).toUpperCase() || 'E';
+const CORES_ROTA = ['#1d4f91', '#b3261e', '#1a7f4b', '#a86400', '#6b3fa0', '#0b7285', '#c2255c', '#5c6770'];
+
+/**
+ * Pinos no mesmo lugar (vários locais no mesmo prédio) ou colados um no outro ficam em leque em volta do ponto,
+ * para todos os números aparecerem. Refaz a cada mudança de zoom: afastando o mapa, mais pinos se juntam.
+ * itens: [{ marcador, lat, lng }]
+ */
+function espalhar(mapa, itens, tamanho = 28) {
+  const refazer = () => {
+    const pts = itens.map((i) => mapa.latLngToLayerPoint([i.lat, i.lng]));
+    const feito = new Set();
+    itens.forEach((item, a) => {
+      if (feito.has(a)) return;
+      const grupo = itens.map((_, b) => b).filter((b) => !feito.has(b) && pts[a].distanceTo(pts[b]) < tamanho * 0.85);
+      grupo.forEach((b) => feito.add(b));
+      if (grupo.length === 1) return item.marcador.setLatLng([item.lat, item.lng]);
+      const cx = grupo.reduce((s, b) => s + pts[b].x, 0) / grupo.length, cy = grupo.reduce((s, b) => s + pts[b].y, 0) / grupo.length;
+      const raio = Math.min(tamanho * 1.7, tamanho * 0.45 + tamanho * 0.18 * grupo.length);
+      grupo.forEach((b, k) => { const ang = (2 * Math.PI * k) / grupo.length - Math.PI / 2; itens[b].marcador.setLatLng(mapa.layerPointToLatLng(L.point(cx + raio * Math.cos(ang), cy + raio * Math.sin(ang)))); });
+    });
+  };
+  mapa.on('zoomend', refazer);
+  refazer();
+}
+function centroPadrao(locais) {
+  const partida = locais.find((l) => l.partida && l.lat != null);
+  if (partida) return [partida.lat, partida.lng];
+  const com = locais.filter((l) => l.lat != null);
+  return com.length ? [com.reduce((s, l) => s + l.lat, 0) / com.length, com.reduce((s, l) => s + l.lng, 0) / com.length] : null;
+}
+
+async function gavetaLocal(l, todos) {
+  const novo = !l;
+  l ??= { nome: '', endereco: '', cidade: '', observacao: '', nota: '', lat: null, lng: null, partida: false, a_confirmar: 0 };
+  let ponto = l.lat != null ? { lat: l.lat, lng: l.lng } : null;
+  const nome = el('input', { value: l.nome }), endereco = el('input', { value: l.endereco, placeholder: 'Rua, número, bairro' }), cidade = el('input', { value: l.cidade });
+  const obs = el('input', { value: l.observacao, placeholder: 'Ex.: entregar na portaria até 17h' });
+  const nota = el('textarea', { rows: 3, placeholder: 'De onde veio o endereço, o que falta conferir' }, l.nota);
+  const partida = el('input', { type: 'checkbox', checked: l.partida });
+  const aproximado = el('input', { type: 'checkbox', checked: !!l.ponto_aproximado });
+  const situacaoPonto = el('p.pequeno.suave');
+  const caixa = el('div.mapa');
+  const buscaTexto = el('input', { placeholder: 'Buscar endereço ou colar link do Google Maps', value: '' });
+  const resultados = el('div.filtros', { style: 'margin-top:8px' });
+  let mapa, marcador;
+  const marcar = (p, centralizar = true, daPessoa = true) => {
+    ponto = p;
+    if (daPessoa) aproximado.checked = false; // quem marcou no mapa sabe onde é
+    situacaoPonto.textContent = p ? `Ponto marcado: ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}. Arraste o pino ou toque no mapa para ajustar.` : 'Sem ponto. Toque no mapa, busque o endereço ou cole um link do Google Maps.';
+    if (!mapa) return;
+    if (marcador) marcador.remove();
+    if (p) {
+      // dá para arrastar o pino até a porta certa
+      marcador = L.marker([p.lat, p.lng], { icon: pino('•'), draggable: true }).addTo(mapa);
+      marcador.on('dragend', () => { const ll = marcador.getLatLng(); marcar({ lat: ll.lat, lng: ll.lng }, false); });
+      if (centralizar) mapa.setView([p.lat, p.lng], Math.max(mapa.getZoom(), 16));
+    }
+  };
+  const buscar = el('button', { onclick: () => agir(buscar, async () => {
+    const colado = lerCoordenada(buscaTexto.value);
+    if (colado) return marcar(colado);
+    const consulta = buscaTexto.value.trim() || [endereco.value, cidade.value].filter(Boolean).join(', ');
+    if (!consulta) throw new Error('Escreva o endereço para buscar.');
+    // Busca no OpenStreetMap: só o texto do endereço sai do sistema, sem nome de destinatário.
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=4&countrycodes=br&q=${encodeURIComponent(consulta)}`).then((x) => x.json()).catch(() => []);
+    if (!r.length) throw new Error('Endereço não encontrado. Marque o ponto tocando no mapa.');
+    resultados.replaceChildren(...r.map((x) => el('button', { onclick: () => marcar({ lat: Number(x.lat), lng: Number(x.lon) }) }, x.display_name.split(',').slice(0, 3).join(','))));
+    marcar({ lat: Number(r[0].lat), lng: Number(r[0].lon) });
+  }) }, 'Buscar');
+  buscaTexto.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') buscar.click(); });
+
+  const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
+    const corpo = { nome: nome.value, endereco: endereco.value, cidade: cidade.value, observacao: obs.value, nota: nota.value, partida: partida.checked, ponto_aproximado: aproximado.checked, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null };
+    await api(novo ? '/api/locais' : `/api/locais/${l.id}`, { metodo: novo ? 'POST' : 'PATCH', corpo });
+    recado('Local salvo.'); fecharGaveta(); desenhar();
+  }) }, 'Salvar local');
+
+  let secaoPessoas = null, secaoUnir = null;
+  if (!novo) {
+    const pessoas = await api(`/api/operacoes/${E.op}/entregas?local=${l.id}`);
+    const aConfirmar = pessoas.filter((p) => p.estado === 'pendente' && p.endereco_estado !== 'confirmado');
+    const bConfirmar = el('button', { onclick: () => agir(bConfirmar, async () => {
+      const r = await api(`/api/locais/${l.id}/confirmar`, { metodo: 'POST', corpo: { operacao_id: E.op } });
+      recado(`${plural(r.confirmados, 'endereço confirmado', 'endereços confirmados')}.`); fecharGaveta(); desenhar();
+    }) }, `Confirmar ${aConfirmar.length === 1 ? 'o endereço' : `os ${aConfirmar.length} endereços`}`);
+    secaoPessoas = el('div.secao', el('h3', { style: 'margin-bottom:8px' }, `Quem recebe aqui (${pessoas.length})`),
+      aConfirmar.length ? el('div', { style: 'margin-bottom:10px' }, el('p.suave.pequeno', { style: 'margin-bottom:8px' }, 'Depois de confirmar com o local que essas pessoas continuam atendendo aí, confirme todas de uma vez. Quem não estiver mais, abra a entrega e troque o local.'), bConfirmar) : null,
+      pessoas.length ? el('div.lista', pessoas.map(itemEntrega)) : el('p.suave.pequeno', 'Ninguém nesta operação.'));
+    const destino = el('select', el('option', { value: '' }, 'Escolha o local que fica'), todos.filter((x) => x.id !== l.id).sort((a, b) => a.nome.localeCompare(b.nome)).map((x) => el('option', { value: x.id }, x.nome)));
+    const bUnir = el('button', { onclick: () => agir(bUnir, async () => {
+      if (!destino.value) throw new Error('Escolha o local que fica.');
+      if (!confirm(`Juntar "${l.nome}" em "${destino.selectedOptions[0].textContent}"? "${l.nome}" deixa de existir.`)) return;
+      await api(`/api/locais/${l.id}/unir`, { metodo: 'POST', corpo: { destino_id: Number(destino.value) } });
+      recado('Locais juntados.'); fecharGaveta(); desenhar();
+    }) }, 'Juntar');
+    secaoUnir = el('div.secao', el('h3', { style: 'margin-bottom:8px' }, 'É o mesmo lugar que outro local?'), el('div.linha', el('div.cresce', destino), bUnir));
+  }
+
+  abrirGaveta(novo ? 'Novo local' : l.nome, el('div',
+    campo('Nome', nome), campo('Endereço', endereco), campo('Cidade', cidade), campo('Observação para o entregador', obs), campo('Anotação interna (o entregador não vê)', nota),
+    el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, partida, 'As rotas saem daqui (ponto de partida)'),
+    el('h3', { style: 'margin-bottom:8px' }, 'Ponto no mapa'),
+    el('div.linha', { style: 'margin-bottom:8px' }, el('div.cresce', buscaTexto), buscar),
+    resultados, caixa, el('div', { style: 'margin:8px 0 10px' }, situacaoPonto),
+    el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, aproximado, 'Ponto aproximado (o entregador navega pelo endereço escrito)'),
+    salvar, secaoPessoas, secaoUnir));
+  const centro = ponto ? [ponto.lat, ponto.lng] : centroPadrao(todos);
+  mapa = mapaBase(caixa, centro ?? [-14.2, -51.9], centro ? (ponto ? 16 : 13) : 4);
+  mapa.on('click', (ev) => marcar({ lat: ev.latlng.lat, lng: ev.latlng.lng }, false));
+  marcar(ponto, false, false);
+}
+
+// ── Rotas ───────────────────────────────────────────────────────────────────
+const ESTADO_ROTA = { montando: ['Montando', ''], liberada: ['Na rua', 'marca'], concluida: ['Concluída', 'ok'] };
+
+async function telaRotas() {
+  if (E.rota) return telaRota(E.rota);
+  const rotas = await api(`/api/operacoes/${E.op}/rotas`);
+  const geral = rotas.length ? await api(`/api/operacoes/${E.op}/rotas/mapa`) : null;
+  // cada rota com uma cor fixa (pela ordem em que foram criadas), igual no mapa e na lista
+  const ids = rotas.map((r) => r.id).sort((a, b) => a - b);
+  const cor = (id) => CORES_ROTA[ids.indexOf(id) % CORES_ROTA.length];
+  const caixaMapa = el('div.mapa.grande');
+  const abrir = (id) => { E.rota = id; telaRotas(); };
+  tela.replaceChildren(el('div.pilha',
+    el('div.entre', el('h1', 'Rotas'), el('div.linha',
+      el('button', { onclick: gavetaEntregadores }, 'Entregadores'),
+      rotas.some((r) => !r.entregador_id && r.estado !== 'concluida') ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        const d = await api(`/api/operacoes/${E.op}/rotas/distribuir`, { metodo: 'POST' });
+        recado(`${plural(d.atribuidas.length, 'rota atribuída', 'rotas atribuídas')}: ${d.atribuidas.map((a) => `${a.rota} → ${a.entregador}`).join(', ')}`.slice(0, 220));
+        telaRotas();
+      }) }, 'Distribuir entregadores') : null,
+      el('button', { onclick: gavetaDividir }, 'Dividir tudo em rotas'), el('button.principal', { onclick: gavetaNovaRota }, 'Nova rota'))),
+    rotas.length ? el('p.suave', [plural(rotas.length, 'rota', 'rotas'), plural(rotas.reduce((s, r) => s + r.entregas, 0), 'entrega', 'entregas'),
+      rotas.every((r) => r.metros != null) ? `${kmTexto(rotas.reduce((s, r) => s + r.metros, 0))} e ${tempoTexto(rotas.reduce((s, r) => s + r.segundos, 0))} dirigindo, somando todas` : null].filter(Boolean).join(' · ')) : null,
+    geral?.paradas.some((p) => p.lat != null) ? caixaMapa : null,
+    rotas.length ? el('div.lista', rotas.map((r) => el('button.item', { onclick: () => abrir(r.id) },
+      el('span.bolinha', { style: `background:${cor(r.id)}` }),
+      el('div.corpo', el('div.titulo', `${r.nome} · ${dataBR(r.dia)}`),
+        el('div.sub', [r.entregador ?? 'Sem entregador', plural(r.paradas, 'parada', 'paradas'), `${r.entregues} de ${r.entregas} entregues`, kmTexto(r.metros), r.segundos != null ? `${tempoTexto(r.segundos)} dirigindo` : null, r.sem_sucesso ? plural(r.sem_sucesso, 'tentativa sem sucesso', 'tentativas sem sucesso') : null].filter(Boolean).join(' · ')),
+        r.estado === 'liberada' ? el('div', { style: 'margin-top:6px' }, el('div.barra', el('i', { style: `width:${r.entregas ? (100 * (r.entregas - r.faltam)) / r.entregas : 0}%` })),
+          el('div.sub', { style: 'margin-top:3px' }, r.posicao_em ? `Posição do entregador ${haQuanto(r.posicao_em)}` : 'Entregador ainda não compartilhou a posição')) : null),
+      el('span.etiqueta' + (ESTADO_ROTA[r.estado][1] ? '.' + ESTADO_ROTA[r.estado][1] : ''), ESTADO_ROTA[r.estado][0]))))
+      : el('div.lista', el('div.vazio', 'Nenhuma rota ainda. Uma rota reúne as entregas de alguns locais para um entregador fazer num dia.'))));
+  if (E.nova) { E.nova = false; gavetaNovaRota(); }
+  if (!caixaMapa.isConnected) return;
+  // Mapa geral: todas as rotas juntas, uma cor por rota. Clicar num pino abre a rota dele.
+  const mapa = mapaBase(caixaMapa, [0, 0], 13);
+  const itens = [], todosPontos = [];
+  const nomes = new Map(rotas.map((r) => [r.id, r.nome]));
+  if (geral.partida) {
+    const m = L.marker([geral.partida.lat, geral.partida.lng], { icon: pino('S', '#16202c'), zIndexOffset: -100 }).bindTooltip(`Saída: ${geral.partida.nome}`).addTo(mapa);
+    itens.push({ marcador: m, lat: geral.partida.lat, lng: geral.partida.lng });
+  }
+  for (const id of ids) {
+    const paradas = geral.paradas.filter((p) => p.rota_id === id && p.lat != null);
+    const caminho = [...(geral.partida ? [[geral.partida.lat, geral.partida.lng]] : []), ...paradas.map((p) => [p.lat, p.lng])];
+    const pelasRuas = geral.trajetos.find((t) => t.rota_id === id)?.trajeto;
+    if (pelasRuas?.length) L.polyline(pelasRuas, { color: cor(id), weight: 4, opacity: .7 }).addTo(mapa);
+    else L.polyline(caminho, { color: cor(id), weight: 3, opacity: .55, dashArray: '6 6' }).addTo(mapa);
+    for (const p of paradas) {
+      const m = L.marker([p.lat, p.lng], { icon: pino('', cor(id), p.ponto_aproximado, true) })
+        .bindTooltip(`${nomes.get(id)} · ${p.ordem}. ${p.nome} · ${plural(p.entregas, 'entrega', 'entregas')}${p.ponto_aproximado ? ' · ponto aproximado' : ''}`)
+        .on('click', () => abrir(id)).addTo(mapa);
+      itens.push({ marcador: m, lat: p.lat, lng: p.lng });
+      todosPontos.push(p);
+    }
+  }
+  // enquadra o miolo: uma parada em outra cidade não pode encolher o mapa inteiro
+  const lats = todosPontos.map((p) => p.lat).sort((a, b) => a - b), lngs = todosPontos.map((p) => p.lng).sort((a, b) => a - b);
+  const corte = (v, f) => v[Math.min(v.length - 1, Math.max(0, Math.round(f * (v.length - 1))))];
+  enquadrar(mapa, `rotas:${E.op}`, L.latLngBounds([corte(lats, 0.03), corte(lngs, 0.03)], [corte(lats, 0.97), corte(lngs, 0.97)]).pad(0.12));
+  espalhar(mapa, itens, 18);
+  // entregadores com rota em andamento; o pino anda sozinho quando chega posição nova
+  const entregadores = new Map();
+  const porEntregador = (ev) => {
+    if (!ids.includes(ev.rota_id)) return;
+    const rota = rotas.find((x) => x.id === ev.rota_id);
+    const dica = `${ev.entregador ?? rota.entregador ?? 'Entregador'} · ${nomes.get(ev.rota_id)} · posição ${haQuanto(ev.em)}`;
+    const m = entregadores.get(ev.rota_id);
+    if (m) m.setLatLng([ev.lat, ev.lng]).setTooltipContent(dica);
+    else entregadores.set(ev.rota_id, L.marker([ev.lat, ev.lng], { icon: pinoEntregador(cor(ev.rota_id), inicial(ev.entregador ?? rota.entregador)), zIndexOffset: 2000 }).bindTooltip(dica).on('click', () => abrir(ev.rota_id)).addTo(mapa));
+  };
+  geral.posicoes.forEach(porEntregador);
+  E.aoPosicao = porEntregador;
+}
+
+/** Quem faz as entregas: cadastrar, corrigir o telefone e tirar da lista quem não trabalha mais. */
+async function gavetaEntregadores() {
+  const lista = await api('/api/entregadores');
+  const nome = el('input', { placeholder: 'Nome', maxlength: 80 }), telefone = el('input', { placeholder: 'Telefone (opcional)', inputmode: 'tel', maxlength: 30 });
+  const incluir = el('button.principal', { onclick: () => agir(incluir, async () => {
+    await api('/api/entregadores', { metodo: 'POST', corpo: { nome: nome.value, telefone: telefone.value } });
+    recado('Entregador cadastrado.'); gavetaEntregadores();
+  }) }, 'Cadastrar');
+  abrirGaveta('Entregadores', el('div',
+    lista.length ? el('div.lista', { style: 'margin-bottom:18px' }, lista.map((g) => el('div.item',
+      el('div.corpo', el('div.titulo', g.nome), el('div.sub', g.telefone || 'Sem telefone')),
+      el('button.liso.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        if (!confirm(`Tirar ${g.nome} da lista de entregadores? As rotas que já são dele continuam com ele.`)) return;
+        await api(`/api/entregadores/${g.id}`, { metodo: 'PATCH', corpo: { ativo: false } });
+        recado('Entregador tirado da lista.'); gavetaEntregadores();
+      }) }, 'Tirar'))))
+      : el('p.suave', { style: 'margin-bottom:18px' }, 'Nenhum entregador cadastrado ainda.'),
+    el('h3', { style: 'margin-bottom:10px' }, 'Novo entregador'), campo('Nome', nome), campo('Telefone', telefone), incluir,
+    el('p.suave.pequeno', { style: 'margin-top:14px' }, '"Distribuir entregadores", na tela de Rotas, reparte as rotas sem entregador entre os cadastrados, equilibrando o tempo de trabalho de cada um no dia.')));
+  nome.focus();
+}
+
+const hojeLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+function gavetaDividir() {
+  const dia = el('input', { type: 'date', value: hojeLocal() });
+  const max = el('input', { type: 'number', min: 1, max: 500, value: 40, style: 'max-width:120px' });
+  const incluir = el('input', { type: 'checkbox' });
+  const montar = el('button.principal', { onclick: () => agir(montar, async () => {
+    const r = await api(`/api/operacoes/${E.op}/rotas/automaticas`, { metodo: 'POST', corpo: { dia: dia.value, max_entregas: Number(max.value), incluir_a_confirmar: incluir.checked } });
+    fecharGaveta();
+    recado(`${plural(r.rotas.length, 'rota montada', 'rotas montadas')}.${r.entregas_fora ? ` ${plural(r.entregas_fora, 'entrega ficou', 'entregas ficaram')} de fora por estar em local sem ponto no mapa.` : ''}`);
+    irPara('rotas');
+  }) }, 'Dividir em rotas');
+  abrirGaveta('Dividir tudo em rotas', el('div',
+    el('p.suave', { style: 'margin-bottom:14px' }, 'O sistema divide a cidade em regiões, monta uma rota por região com o tempo de carro entre os locais e deixa as paradas em ordem. As rotas saem com carga parecida. Depois você escolhe o entregador de cada uma e move o que quiser.'),
+    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Entregas por rota (no máximo)', max))),
+    el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, incluir, 'Incluir entregas com endereço ainda a confirmar'),
+    el('p.suave.pequeno', { style: 'margin-bottom:14px' }, 'Locais sem ponto no mapa ficam de fora. Um prédio com mais entregas que o limite vira uma rota só dele.'),
+    montar));
+}
+
+async function gavetaNovaRota() {
+  const [locais, entregadores] = await Promise.all([api(`/api/operacoes/${E.op}/locais`), api('/api/entregadores')]);
+  const dia = el('input', { type: 'date', value: hojeLocal() });
+  const entregador = el('select', el('option', { value: '' }, 'Definir depois'), entregadores.map((g) => el('option', { value: g.id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
+  entregador.addEventListener('change', () => agir(null, async () => {
+    if (entregador.value !== 'novo') return;
+    const n = prompt('Nome do entregador');
+    entregador.value = '';
+    if (!n?.trim()) return;
+    const g = await api('/api/entregadores', { metodo: 'POST', corpo: { nome: n } });
+    entregador.insertBefore(el('option', { value: g.id }, g.nome), entregador.lastChild);
+    entregador.value = g.id;
+  }));
+  const incluir = el('input', { type: 'checkbox' });
+  const caixaLocais = el('div.lista'), total = el('p.suave.pequeno');
+  const marcados = new Set();
+  const conta = (l) => (incluir.checked ? l.pendentes : l.prontas);
+  function desenharLocais() {
+    const lista = locais.filter((l) => conta(l) > 0);
+    for (const id of [...marcados]) if (!lista.some((l) => l.id === id)) marcados.delete(id);
+    caixaLocais.replaceChildren(...(lista.length ? lista.map((l) => {
+      const c = el('input', { type: 'checkbox', checked: marcados.has(l.id), onchange: () => { c.checked ? marcados.add(l.id) : marcados.delete(l.id); somar(); } });
+      return el('label.item', { style: 'margin:0;color:var(--tinta);font-size:15px;cursor:pointer' }, c,
+        el('div.corpo', el('div.titulo', l.nome), l.lat == null ? el('div.sub', 'Sem ponto no mapa: vai para o fim da rota') : null),
+        el('span.suave.num', plural(conta(l), 'entrega', 'entregas')));
+    }) : [el('div.vazio', incluir.checked ? 'Não há entregas pendentes com local.' : 'Nenhuma entrega com endereço confirmado. Confirme os endereços em Locais, ou marque a opção acima.')]));
+    somar();
+  }
+  function somar() {
+    const escolhidos = locais.filter((l) => marcados.has(l.id));
+    total.textContent = `${plural(escolhidos.length, 'parada', 'paradas')}, ${plural(escolhidos.reduce((s, l) => s + conta(l), 0), 'entrega', 'entregas')}`;
+  }
+  incluir.addEventListener('change', desenharLocais);
+  const todosB = el('button.liso', { onclick: () => { const lista = locais.filter((l) => conta(l) > 0); const tudo = lista.every((l) => marcados.has(l.id)); lista.forEach((l) => (tudo ? marcados.delete(l.id) : marcados.add(l.id))); desenharLocais(); } }, 'Marcar todos');
+  const montar = el('button.principal', { onclick: () => agir(montar, async () => {
+    const r = await api(`/api/operacoes/${E.op}/rotas`, { metodo: 'POST', corpo: { dia: dia.value, entregador_id: Number(entregador.value) || null, local_ids: [...marcados], incluir_a_confirmar: incluir.checked } });
+    fecharGaveta();
+    recado(`Rota montada: ${plural(r.paradas, 'parada', 'paradas')}, ${plural(r.entregas, 'entrega', 'entregas')}.`);
+    irPara('rotas', { rota: r.id });
+  }) }, 'Montar rota');
+  abrirGaveta('Nova rota', el('div',
+    el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Entregador', entregador))),
+    el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, incluir, 'Incluir entregas com endereço ainda a confirmar'),
+    el('div.entre', { style: 'margin-bottom:8px' }, el('h3', 'Locais'), todosB),
+    caixaLocais, el('div', { style: 'margin:10px 0 14px' }, total), montar));
+  desenharLocais();
+}
+
+async function telaRota(id) {
+  const [r, rotas, entregadores] = await Promise.all([api(`/api/rotas/${id}`), api(`/api/operacoes/${E.op}/rotas`), api('/api/entregadores')]);
+  const [txt, cor] = ESTADO_ROTA[r.estado];
+  const entregas = r.paradas.flatMap((p) => p.entregas);
+  const feitas = entregas.filter((e) => e.estado === 'entregue').length;
+  const aplicar = (corpo, botao, msg) => agir(botao, async () => { await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo }); if (msg) recado(msg); telaRota(id); });
+  const mover = (i, d) => { const ordem = r.paradas.map((p) => p.local_id); [ordem[i], ordem[i + d]] = [ordem[i + d], ordem[i]]; aplicar({ ordem }); };
+  const caixaLink = el('div');
+  const bLink = el('button.principal', { onclick: () => agir(bLink, async () => {
+    if (r.estado !== 'montando' && !confirm('Gerar outro link invalida o anterior. Continuar?')) return;
+    const { link } = await api(`/api/rotas/${id}/link`, { metodo: 'POST' });
+    const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
+    caixaLink.replaceChildren(el('div.cartao.pilha', el('p', 'Envie este link para o entregador. Ele abre no celular, sem senha, e mostra só esta rota.'), campoLink,
+      el('div.linha',
+        el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
+        el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(`Rota ${r.nome} (${dataBR(r.dia)}): ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'))));
+  }) }, r.estado === 'montando' ? 'Liberar e gerar link do entregador' : 'Gerar novo link');
+  const caixaMapa = el('div.mapa.alto');
+  const marcadores = []; // pino de cada parada, na ordem: passar o mouse na parada destaca o pino
+  const semPonto = r.paradas.filter((p) => p.lat == null).length;
+
+  // quem faz a rota: troca aqui mesmo, sem refazer a rota
+  const entregador = el('select', { 'aria-label': 'Entregador', style: 'width:auto;min-width:190px' },
+    el('option', { value: '' }, 'Sem entregador'), entregadores.map((g) => el('option', { value: g.id, selected: g.id === r.entregador_id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
+  entregador.addEventListener('change', () => agir(entregador, async () => {
+    let valor = entregador.value;
+    if (valor === 'novo') {
+      const n = prompt('Nome do entregador');
+      if (!n?.trim()) { entregador.value = r.entregador_id ?? ''; return; }
+      valor = (await api('/api/entregadores', { metodo: 'POST', corpo: { nome: n } })).id;
+    }
+    await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo: { entregador_id: Number(valor) || null } });
+    recado('Entregador da rota atualizado.');
+    telaRota(id);
+  }));
+
+  // mover uma parada para outra rota, ou tirar da rota
+  const outras = rotas.filter((x) => x.id !== id).sort((a, b) => a.id - b.id);
+  const seletorMover = (p) => {
+    if (!p.entregas.some((e) => e.estado === 'em_rota')) return null;
+    const s = el('select', { 'aria-label': `Mover ${p.nome}`, style: 'width:auto;min-height:32px;padding:4px 8px;font-size:13px' },
+      el('option', { value: '' }, 'Mover…'), outras.map((x) => el('option', { value: x.id }, `Para ${x.nome}`)), el('option', { value: 'fila' }, 'Tirar da rota'));
+    s.addEventListener('change', () => agir(s, async () => {
+      const destino = s.value;
+      s.value = '';
+      if (!destino) return;
+      if (destino === 'fila' && !confirm(`Tirar "${p.nome}" desta rota? As entregas voltam para a fila.`)) return;
+      const resp = await api(`/api/rotas/${id}/paradas/${p.local_id}/mover`, { metodo: 'POST', corpo: destino === 'fila' ? {} : { rota_id: Number(destino) } });
+      recado(destino === 'fila' ? 'Parada tirada da rota.' : 'Parada movida.');
+      if (resp.rota_removida) { E.rota = null; telaRotas(); } else telaRota(id);
+    }));
+    return s;
+  };
+
+  const google = linksGoogle(r.paradas.filter((p) => p.lat != null || p.endereco), r.partida);
+  tela.replaceChildren(el('div.pilha',
+    el('div', el('button.liso', { onclick: () => { E.rota = null; telaRotas(); } }, '← Rotas')),
+    el('div.entre', el('div', el('h1', r.nome),
+      el('p.suave', [dataBR(r.dia), plural(r.paradas.length, 'parada', 'paradas'), `${feitas} de ${entregas.length} entregues`,
+        r.km ? `${r.trajeto_fonte === 'ruas' ? '' : 'cerca de '}${String(r.km).replace('.', ',')} km` : null,
+        r.minutos ? `${tempoTexto(r.minutos * 60)} dirigindo` : null].filter(Boolean).join(' · ')),
+      r.previsao_total_s ? el('p.suave.pequeno', r.estado === 'liberada' ? `Previsão de término: ${horaDaqui(r.previsao_total_s)}, contando o tempo em cada parada.` : `Previsão: ${tempoTexto(r.previsao_total_s)} do começo ao fim, contando o tempo em cada parada.`) : null,
+      r.estado === 'liberada' ? el('p.suave.pequeno', { id: 'posicao-texto' }, r.posicao ? `Entregador no mapa, posição ${haQuanto(r.posicao.em)}.` : 'O entregador ainda não compartilhou a posição.') : null),
+      el('span.etiqueta' + (cor ? '.' + cor : ''), txt)),
+    el('div.linha', entregador, bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
+      el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho'),
+      el('button.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;
+        await api(`/api/rotas/${id}`, { metodo: 'DELETE' }); recado('Rota desfeita.'); E.rota = null; telaRotas();
+      }) }, 'Desfazer rota')),
+    caixaLink,
+    r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
+    semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
+    r.partida ? null : el('p.aviso', 'Sem ponto de partida definido: a ordem começa pela primeira parada. Marque o local de saída em Locais.'),
+    caixaMapa,
+    el('div.entre',
+      el('div.legenda', el('span', el('i', { style: 'background:#16202c' }), 'Saída'), el('span', el('i', { style: 'background:#1d4f91' }), 'A entregar'), el('span', el('i', { style: 'background:#1a7f4b' }), 'Concluída'),
+        r.paradas.some((p) => p.ponto_aproximado) ? el('span', el('i.aproximado', { style: 'background:#1d4f91' }), 'Ponto aproximado') : null),
+      google.length ? el('div.legenda', el('span', 'Conferir no Google Maps:'), google.map((g) => el('a', { href: g.url, target: '_blank', rel: 'noopener' }, google.length === 1 ? 'rota inteira' : `paradas ${g.de} a ${g.ate}`))) : null),
+    r.paradas.map((p, i) => el('div.parada' + (p.entregas.length && p.entregas.every((e) => e.estado !== 'em_rota') ? '.feita' : ''), { id: `parada-${i}`,
+      onmouseenter: () => marcadores[i]?.getElement()?.classList.add('destaque'), onmouseleave: () => marcadores[i]?.getElement()?.classList.remove('destaque') },
+      el('header', el('span.ordem', i + 1),
+        el('div', { style: 'flex:1;min-width:0' }, el('h3', p.nome), el('p.suave.pequeno', [p.endereco, p.cidade, p.observacao].filter(Boolean).join(' · ')),
+          el('div.linha', { style: 'gap:6px;margin-top:2px' },
+            p.previsao_s != null ? el('span.etiqueta.marca', r.estado === 'liberada' ? `Chegada prevista ${horaDaqui(p.previsao_s)}` : `${tempoTexto(p.previsao_s)} depois da saída`) : null,
+            p.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : p.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null)),
+        el('div.linha', { style: 'gap:4px' }, seletorMover(p),
+          el('button.liso', { disabled: i === 0, onclick: () => mover(i, -1), 'aria-label': 'Subir parada' }, '↑'),
+          el('button.liso', { disabled: i === r.paradas.length - 1, onclick: () => mover(i, 1), 'aria-label': 'Descer parada' }, '↓'))),
+      p.entregas.map((e) => el('div.entrega', el('div.corpo', el('div', e.nome), el('div.suave.pequeno', [e.complemento, e.quantidade > 1 ? `${e.quantidade} volumes` : null, e.recebido_por && `recebido por ${e.recebido_por}`].filter(Boolean).join(' · '))),
+        el('span.etiqueta' + (e.estado === 'entregue' ? '.ok' : e.estado === 'falhou' ? '.erro' : ''), e.estado === 'entregue' ? 'Entregue' : e.estado === 'falhou' ? DESFECHOS[e.desfecho] : 'A entregar'))),
+      p.tentativas.map((t) => el('div.entrega', el('div.corpo', el('div.suave', t.nome), t.observacao ? el('div.suave.pequeno', t.observacao) : null), el('span.etiqueta.alerta', DESFECHOS[t.desfecho])))))));
+
+  const pontos = r.paradas.filter((p) => p.lat != null);
+  if (!pontos.length && !r.partida) { caixaMapa.hidden = true; return; }
+  const mapa = mapaBase(caixaMapa, [0, 0], 13);
+  const caminho = [], itens = [];
+  if (r.partida) {
+    caminho.push([r.partida.lat, r.partida.lng]);
+    const m = L.marker(caminho[0], { icon: pino('S', '#16202c'), zIndexOffset: -100 }).bindTooltip(`Saída: ${r.partida.nome}`).addTo(mapa);
+    itens.push({ marcador: m, lat: r.partida.lat, lng: r.partida.lng });
+  }
+  r.paradas.forEach((p, i) => {
+    if (p.lat == null) return;
+    caminho.push([p.lat, p.lng]);
+    const feita = p.entregas.every((e) => e.estado !== 'em_rota');
+    const m = L.marker([p.lat, p.lng], { icon: pino(i + 1, feita ? '#1a7f4b' : '#1d4f91', p.ponto_aproximado) })
+      .bindTooltip(`${i + 1}. ${p.nome} · ${plural(p.entregas.length, 'entrega', 'entregas')}${p.ponto_aproximado ? ' · ponto aproximado' : ''}`)
+      .on('click', () => { const cartao = document.getElementById(`parada-${i}`); cartao.scrollIntoView({ behavior: 'smooth', block: 'center' }); cartao.classList.add('destaque'); setTimeout(() => cartao.classList.remove('destaque'), 1800); })
+      .addTo(mapa);
+    marcadores[i] = m;
+    itens.push({ marcador: m, lat: p.lat, lng: p.lng });
+  });
+  // com trajeto por ruas, a linha segue as ruas; sem ele, liga os pontos em reta tracejada
+  if (r.trajeto?.length) L.polyline(r.trajeto, { color: '#1d4f91', weight: 4, opacity: .75 }).addTo(mapa);
+  else L.polyline(caminho, { color: '#1d4f91', weight: 3, opacity: .6, dashArray: '6 6' }).addTo(mapa);
+  enquadrar(mapa, `rota:${id}`, L.latLngBounds([...caminho, ...(r.trajeto ?? [])]).pad(0.12));
+  espalhar(mapa, itens);
+  // entregador no mapa: aparece quando ele compartilha a posição e anda sozinho a cada posição nova
+  let entregadorNoMapa = null;
+  const mostrarEntregador = (pos) => {
+    if (pos.rota_id != null && pos.rota_id !== id) return;
+    const dica = `${r.entregador ?? 'Entregador'} · posição ${haQuanto(pos.em)}`;
+    if (entregadorNoMapa) entregadorNoMapa.setLatLng([pos.lat, pos.lng]).setTooltipContent(dica);
+    else entregadorNoMapa = L.marker([pos.lat, pos.lng], { icon: pinoEntregador('#16202c', inicial(r.entregador)), zIndexOffset: 2000 }).bindTooltip(dica).addTo(mapa);
+    const texto = document.getElementById('posicao-texto');
+    if (texto) texto.textContent = `Entregador no mapa, posição ${haQuanto(pos.em)}.`;
+  };
+  if (r.posicao) mostrarEntregador(r.posicao);
+  E.aoPosicao = r.estado === 'liberada' ? mostrarEntregador : null;
+}
+
+// ── Resultados ──────────────────────────────────────────────────────────────
+async function telaResultados() {
+  const r = await api(`/api/operacoes/${E.op}/desempenho`);
+  const n = r.entregas, tentadas = n.entregues + n.encerradas_sem_entrega + n.aguardando_nova_tentativa;
+  if (!tentadas) {
+    return tela.replaceChildren(el('div.pilha', el('h1', 'Resultados'), el('div.lista', el('div.vazio', 'Os resultados aparecem quando as primeiras entregas forem registradas.'))));
+  }
+  const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
+  tela.replaceChildren(el('div.pilha',
+    el('div.entre', el('h1', 'Resultados'), botaoPlanilha()),
+    el('div.grade',
+      el('div.cartao', el('div.numero.num', pct(n.entregues, n.total)), el('div.suave', `entregue (${n.entregues} de ${n.total})`)),
+      el('div.cartao', el('div.numero.num', pct(n.de_primeira, tentadas)), el('div.suave', `de primeira (${n.de_primeira} de ${tentadas} tentadas)`)),
+      el('div.cartao', el('div.numero.num', n.aguardando_nova_tentativa), el('div.suave', 'aguardando nova tentativa')),
+      el('div.cartao', el('div.numero.num', n.encerradas_sem_entrega), el('div.suave', 'encerradas sem entrega'))),
+    r.motivos.length ? el('div.pilha', el('h2', { style: 'margin-top:8px' }, 'Por que não entregou'),
+      el('div.lista', r.motivos.map((m) => el('div.item', el('div.corpo', el('div.titulo', DESFECHOS[m.desfecho] ?? m.desfecho)), el('span.num', plural(m.vezes, 'vez', 'vezes')))))) : null,
+    r.rotas.length ? el('div.pilha', el('h2', { style: 'margin-top:8px' }, 'Previsto e real por rota'),
+      el('div.lista', r.rotas.map((x) => el('div.item',
+        el('div.corpo', el('div.titulo', `${x.nome} · ${dataBR(x.dia)}`),
+          el('div.sub', [x.entregador ?? 'Sem entregador', `${x.entregues} de ${x.registros} registros entregues`, x.estado === 'concluida' ? null : 'em andamento'].filter(Boolean).join(' · '))),
+        el('div', { style: 'text-align:right' }, el('div.num', x.real_s > 0 ? tempoTexto(x.real_s) : '—'), el('div.sub', x.previsto_s ? `previsto ${tempoTexto(x.previsto_s)}` : 'sem previsão'))))),
+      el('p.suave.pequeno', 'O tempo real vai do começo da rota (primeira posição ou primeiro registro) ao último registro. A previsão soma a direção com o tempo estimado em cada parada.')) : null,
+    r.entregadores.length ? el('div.pilha', el('h2', { style: 'margin-top:8px' }, 'Por entregador'),
+      el('div.lista', r.entregadores.map((g) => el('div.item', el('div.corpo', el('div.titulo', g.nome)), el('span.num.suave', `${g.entregues} de ${g.registros} entregues`))))) : null));
+}
+
+// ── ao vivo ─────────────────────────────────────────────────────────────────
+// O servidor avisa quando uma entrega é registrada, o entregador anda ou uma rota muda. Posição só move o pino;
+// o resto redesenha a tela aberta (Início ou Rotas), sem mexer em quem está com uma gaveta aberta.
+let espera;
+function ligarAoVivo() {
+  const fonte = new EventSource('/api/ao-vivo');
+  fonte.onopen = () => document.body.classList.add('ao-vivo');
+  fonte.onerror = () => document.body.classList.remove('ao-vivo'); // o navegador tenta de novo sozinho
+  fonte.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.tipo === 'posicao') return E.aoPosicao?.(ev);
+    if (ev.tipo === 'desfecho' && ev.autor !== 'painel') recado(`${ev.autor}: ${DESFECHOS[ev.desfecho] ?? ev.desfecho}${ev.nome ? ` · ${ev.nome}` : ''}`);
+    if (gavetaRaiz.children.length || !['inicio', 'rotas', 'resultados'].includes(E.aba)) return;
+    clearTimeout(espera);
+    espera = setTimeout(desenhar, 500);
+  };
+}
+
+// ── partida ─────────────────────────────────────────────────────────────────
+agir(null, async () => {
+  const eu = await api('/api/eu');
+  document.getElementById('conta').textContent = eu.conta.nome;
+  await carregarOperacoes();
+  irPara('inicio');
+  ligarAoVivo();
+});

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="/assets/icone.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entrar · Despacho</title>
+  <link rel="stylesheet" href="/assets/estilo.css">
+</head>
+<body>
+  <!-- method=post e onsubmit: se alguém enviar antes de o script carregar, a senha nunca vai parar no endereço da página -->
+  <form class="entrar pilha" id="form" method="post" onsubmit="return false">
+    <div>
+      <p class="marca">Despacho</p>
+      <p class="suave">Entre com a conta e a senha do painel.</p>
+    </div>
+    <div>
+      <label for="conta">Conta</label>
+      <input id="conta" name="conta" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </div>
+    <div>
+      <label for="senha">Senha</label>
+      <input id="senha" name="senha" type="password" autocomplete="current-password" required>
+    </div>
+    <p class="aviso erro" id="erro" hidden></p>
+    <button class="principal" id="botao">Entrar</button>
+  </form>
+  <script type="module">
+    import { api } from '/assets/comum.js';
+    const erro = document.getElementById('erro'), botao = document.getElementById('botao');
+    document.getElementById('conta').value = localStorage.getItem('despacho.conta') ?? '';
+    document.getElementById('form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      erro.hidden = true;
+      botao.disabled = true;
+      const conta = document.getElementById('conta').value.trim().toLowerCase();
+      try {
+        await api('/api/entrar', { metodo: 'POST', corpo: { conta, senha: document.getElementById('senha').value } });
+        localStorage.setItem('despacho.conta', conta);
+        location.href = '/';
+      } catch (e) {
+        erro.textContent = e.message;
+        erro.hidden = false;
+        botao.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

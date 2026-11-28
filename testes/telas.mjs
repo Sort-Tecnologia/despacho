@@ -1,0 +1,254 @@
+// Confere as telas no Edge sem janela (protocolo DevTools): monta uma conta de demonstração com dados fictícios,
+// percorre painel, página do entregador e folha de impressão, salva as capturas e acusa erro de console.
+// Uso: node testes/telas.mjs [pasta das capturas]     (Postgres local ligado; não precisa do servidor no ar)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
+import { URL_DONO, encerrarBanco } from '../src/banco.js';
+import { hashSenha } from '../src/seguranca.js';
+import { servidor } from '../src/servidor.js';
+
+const SAIDA = path.resolve(process.argv[2] || 'testes/capturas');
+fs.mkdirSync(SAIDA, { recursive: true });
+const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const PORTA_CDP = 9344;
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const CONTA = `demo-${Date.now().toString(36)}`, SENHA = 'demonstracao-telas';
+
+// ── conta de demonstração ───────────────────────────────────────────────────
+const dono = new pg.Client({ connectionString: URL_DONO });
+await dono.connect();
+await dono.query('INSERT INTO despacho.contas (slug, nome, senha_hash) VALUES ($1, $2, $3)', [CONTA, 'Clínica Exemplo', hashSenha(SENHA)]);
+await new Promise((ok) => servidor.listen(0, ok));
+const B = `http://127.0.0.1:${servidor.address().port}`;
+let cookie;
+async function chamar(caminho, metodo = 'GET', corpo) {
+  const r = await fetch(B + caminho, { method: metodo, headers: { ...(corpo ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
+  if (r.headers.get('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+  const d = await r.json();
+  if (!r.ok) throw new Error(`${metodo} ${caminho}: ${d.erro}`);
+  return d;
+}
+await chamar('/api/entrar', 'POST', { conta: CONTA, senha: SENHA });
+const op = await chamar('/api/operacoes', 'POST', { nome: 'Brindes de fim de ano' });
+const nomes = ['Ana Beatriz Lima', 'Bruno Carvalho', 'Carla Menezes', 'Diego Farias', 'Elaine Souto', 'Fábio Nóbrega', 'Gisele Andrade', 'Heitor Pessoa', 'Isabela Rocha', 'João Vicente', 'Karina Leal', 'Lucas Tavares', 'Marina Queiroz', 'Nelson Brito'];
+const destinos = ['Edifício Central :: 3º andar', 'Edifício Central :: Sala 501', 'Edifício Central', 'Clínica do Parque', 'Clínica do Parque :: Recepção', 'Hospital do Norte :: Ala B', 'Hospital do Norte', 'Centro Médico Sul | Edifício Central', 'Centro Médico Sul :: Sala 12', 'Rua das Acácias, 120', '', '', 'Clínica do Parque', 'Hospital do Norte'];
+await chamar(`/api/operacoes/${op.id}/importar`, 'POST', { csv: ['nome;documento;local;posicao;pontos;origem', ...nomes.map((n, i) => `${n};${1000 + i}/XX;${destinos[i]};${i + 1};${900 - i * 40};${i < 10 ? 'Mantido da lista anterior' : 'Novo'}`)].join('\n') });
+let locais = await chamar(`/api/operacoes/${op.id}/locais`);
+const pontos = { 'Edifício Central': [-23.5505, -46.6333], 'Clínica do Parque': [-23.5875, -46.6576], 'Hospital do Norte': [-23.5015, -46.6245], 'Centro Médico Sul': [-23.6245, -46.6992] };
+for (const l of locais) if (pontos[l.nome]) await chamar(`/api/locais/${l.id}`, 'PATCH', { lat: pontos[l.nome][0], lng: pontos[l.nome][1], endereco: 'Endereço de exemplo, 100', cidade: 'São Paulo' });
+await chamar('/api/locais', 'POST', { nome: 'Sede', lat: -23.5617, lng: -46.6559, partida: true, cidade: 'São Paulo' });
+for (const l of locais.filter((x) => ['Edifício Central', 'Clínica do Parque', 'Hospital do Norte'].includes(x.nome))) await chamar(`/api/locais/${l.id}/confirmar`, 'POST', { operacao_id: op.id });
+const entregador = await chamar('/api/entregadores', 'POST', { nome: 'Rafael' });
+locais = await chamar(`/api/operacoes/${op.id}/locais`);
+const rota = await chamar(`/api/operacoes/${op.id}/rotas`, 'POST', { dia: new Date().toISOString().slice(0, 10), entregador_id: entregador.id, local_ids: locais.filter((l) => l.prontas > 0).map((l) => l.id) });
+const { link } = await chamar(`/api/rotas/${rota.id}/link`, 'POST');
+const codigo = link.split('/e/')[1];
+const vista = await chamar(`/api/e/${codigo}`);
+const [e1, e2] = vista.paradas[0].entregas;
+await chamar(`/api/e/${codigo}/entregas/${e1.id}/desfecho`, 'POST', { desfecho: 'entregue', recebido_por: 'Recepção, Cláudia' });
+if (e2) await chamar(`/api/e/${codigo}/entregas/${e2.id}/desfecho`, 'POST', { desfecho: 'ausente', observacao: 'Volta na quinta' });
+
+// ── navegador ───────────────────────────────────────────────────────────────
+const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'despacho-edge-'));
+const edge = spawn(EDGE, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--remote-debugging-port=${PORTA_CDP}`, `--user-data-dir=${perfil}`, 'about:blank'], { stdio: 'ignore' });
+let alvo;
+for (let i = 0; i < 60 && !alvo; i++) {
+  await espera(250);
+  try { alvo = (await (await fetch(`http://127.0.0.1:${PORTA_CDP}/json/list`)).json()).find((t) => t.type === 'page'); } catch { /* subindo */ }
+}
+if (!alvo) throw new Error('O Edge não respondeu.');
+const ws = new WebSocket(alvo.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let seq = 0;
+const pend = new Map(), erros = [];
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') erros.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') erros.push('console.error: ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
+  // fora da conta: mapa que não carregou e a falha de rede que o próprio teste provoca no passo "sem sinal"
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/tile\.openstreetmap/.test(m.params.entry.url ?? '') && !/ERR_INTERNET_DISCONNECTED/.test(m.params.entry.text)) erros.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
+});
+const cmd = (method, params = {}) => new Promise((r) => { const id = ++seq; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+const js = async (expr) => {
+  const r = await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) erros.push('JS do teste: ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+  return r.result?.result?.value;
+};
+/** Espera a condição valer (até 8 s). */
+async function ate(expr, oQue) {
+  for (let i = 0; i < 40; i++) { if (await js(`!!(${expr})`)) return; await espera(200); }
+  erros.push(`não apareceu: ${oQue ?? expr}`);
+}
+const foto = async (nome) => { await espera(700); const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SAIDA, `${nome}.png`), Buffer.from(r.result.data, 'base64')); console.log('captura', nome); };
+const tela = (w, h, mobile = false) => cmd('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
+const ir = async (url) => { await cmd('Page.navigate', { url: B + url }); await espera(900); };
+const clicarTexto = (seletor, texto) => js(`[...document.querySelectorAll(${JSON.stringify(seletor)})].find((b) => b.textContent.trim().startsWith(${JSON.stringify(texto)}))?.click()`);
+const clicarExato = (seletor, texto) => js(`[...document.querySelectorAll(${JSON.stringify(seletor)})].find((b) => b.textContent.trim() === ${JSON.stringify(texto)})?.click()`);
+await cmd('Runtime.enable'); await cmd('Log.enable'); await cmd('Page.enable'); await cmd('Page.bringToFront');
+await cmd('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+try {
+  await tela(1280, 860);
+  await ir('/');
+  await ate("document.querySelector('#senha')", 'tela de entrada');
+  await foto('01-entrar');
+  await js(`document.querySelector('#conta').value = ${JSON.stringify(CONTA)}; document.querySelector('#senha').value = ${JSON.stringify(SENHA)}; document.querySelector('#botao').click()`);
+  await ate("document.querySelector('.passo')", 'início com os passos');
+  await foto('02-inicio');
+
+  await clicarTexto('#abas button', 'Entregas');
+  await ate("document.querySelectorAll('.lista .item').length >= 10", 'lista de entregas');
+  await foto('03-entregas');
+  await js("document.querySelector('.lista .item').click()");
+  await ate("document.querySelector('.gaveta h2')", 'gaveta da entrega');
+  await foto('04-entrega');
+  await js("document.querySelector('.fundo-gaveta').click()");
+
+  await clicarTexto('#abas button', 'Locais');
+  await ate("document.querySelectorAll('.lista .item').length >= 4", 'lista de locais');
+  await foto('05-locais');
+  await clicarTexto('.lista .item', 'Edifício Central');
+  await ate("document.querySelector('.gaveta .leaflet-container')", 'mapa do local');
+  await espera(1500);
+  await foto('06-local');
+  await js("document.querySelector('.fundo-gaveta').click()");
+
+  await clicarTexto('#abas button', 'Rotas');
+  await ate("document.querySelector('.lista .item')", 'lista de rotas');
+  await foto('07-rotas');
+  await clicarTexto('button', 'Nova rota');
+  await ate("document.querySelector('.gaveta input[type=date]')", 'gaveta da nova rota');
+  await js("document.querySelector('.gaveta input[type=checkbox]').click()");
+  await foto('08-nova-rota');
+  await js("document.querySelector('.fundo-gaveta').click()");
+  await js("document.querySelector('.lista .item').click()");
+  await ate("document.querySelector('.parada')", 'detalhe da rota');
+  await espera(1500);
+  await foto('09-rota');
+  await js('window.scrollTo(0, 700)');
+  await foto('10-rota-paradas');
+
+  await ir(`/rotas/${rota.id}/imprimir`);
+  await ate("document.querySelectorAll('#corpo tr').length > 3", 'folha de impressão');
+  await foto('11-imprimir');
+
+  await tela(390, 800, true);
+  await ir(`/e/${codigo}`);
+  await ate("document.querySelector('.parada')", 'paradas do entregador');
+  await foto('12-entregador');
+  await clicarTexto('.parada button', 'Registrar');
+  await ate("document.querySelector('.folha')", 'folha de registro');
+  await foto('13-entregador-registrar');
+  await clicarTexto('.opcoes button', 'Mudou de endereço');
+  await foto('14-entregador-mudou');
+  await js("document.querySelector('.folha .botao-grande').click()");
+  await ate("!document.querySelector('.folha')", 'folha fechar depois de registrar');
+  await foto('15-entregador-depois');
+
+  // ── parada com vários destinatários: um registro para todos ──
+  await clicarTexto('.parada.proxima button', 'Registrar todas');
+  await ate("document.querySelector('.folha details.nomes')", 'folha de registro da parada inteira');
+  await foto('24-entregador-todas');
+  await js("document.querySelector('.folha details.nomes').open = true; document.querySelector('.folha details.nomes input[type=checkbox]').click()");
+  await ate("document.querySelector('.folha .botao-grande').textContent.includes('Registrar 2 entregas')", 'contagem depois de tirar um nome');
+  await foto('25-entregador-todas-nomes');
+  await js("document.querySelector('#folha-raiz .fundo-gaveta').click()");
+
+  // ── ao vivo: localização do entregador ──
+  await cmd('Browser.grantPermissions', { permissions: ['geolocation'], origin: B });
+  await cmd('Emulation.setGeolocationOverride', { latitude: -23.5712, longitude: -46.6481, accuracy: 9 });
+  await clicarTexto('button', 'Compartilhar localização');
+  await ate("document.body.textContent.includes('Localização ligada')", 'localização ligada no celular');
+  await foto('17-entregador-localizacao');
+  for (let i = 0; i < 30 && !(await chamar(`/api/rotas/${rota.id}`)).posicao; i++) await espera(200);
+  const comPosicao = await chamar(`/api/rotas/${rota.id}`);
+  if (!comPosicao.posicao) erros.push('a posição do entregador não chegou ao servidor');
+
+  // ── sem sinal: o registro fica guardado e vai quando o sinal volta ──
+  await cmd('Network.enable');
+  await cmd('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await clicarExato('.parada.proxima button', 'Registrar');
+  await ate("document.querySelector('.folha')", 'folha de registro sem sinal');
+  await clicarTexto('.opcoes button', 'Ausente');
+  await js("document.querySelector('.folha .botao-grande').click()");
+  await ate("document.body.textContent.includes('esperando sinal para enviar')", 'aviso de registro guardado sem sinal');
+  await foto('18-entregador-sem-sinal');
+  await cmd('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await js("window.dispatchEvent(new Event('online'))");
+  await ate("!document.body.textContent.includes('esperando sinal para enviar')", 'fila enviada quando o sinal voltou');
+
+  // ── as que sobraram na parada, de uma vez, sem sinal: ficam guardadas juntas e vão quando o sinal volta ──
+  await cmd('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await clicarTexto('.parada.proxima button', 'Registrar todas');
+  await ate("document.querySelector('.folha details.nomes')", 'folha da parada inteira sem sinal');
+  await js("document.querySelector('.folha input[placeholder^=Nome]').value = 'Portaria, Sr. José'; document.querySelector('.folha .botao-grande').click()");
+  await ate("document.body.textContent.includes('2 registros guardados')", 'os dois registros da parada guardados sem sinal');
+  await cmd('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await js("window.dispatchEvent(new Event('online'))");
+  await ate("!document.body.textContent.includes('esperando sinal para enviar')", 'registros da parada enviados quando o sinal voltou');
+  await ate("document.querySelector('details.feitas')", 'paradas concluídas recolhidas');
+  await foto('26-entregador-proxima');
+  const emLote = (await chamar(`/api/operacoes/${op.id}/entregas?estado=entregue`)).filter((e) => e.recebido_por === 'Portaria, Sr. José');
+  if (emLote.length !== 2) erros.push(`registro em lote: esperava 2 entregues à portaria, vieram ${emLote.length}`);
+  else if (!(await chamar(`/api/entregas/${emLote[0].id}`)).eventos[0].detalhe.posicao) erros.push('o registro em lote não levou a posição do celular');
+
+  // ── painel acompanhando: entregador no mapa da rota e no mapa geral ──
+  await tela(1280, 1000);
+  await ir('/');
+  await ate("document.querySelector('.passo')", 'início de novo');
+  await clicarTexto('#abas button', 'Rotas');
+  await ate("document.querySelector('.mapa.grande .pino.entregador')", 'entregador no mapa geral das rotas');
+  await ate("document.body.classList.contains('ao-vivo')", 'painel ligado ao vivo');
+  await foto('19-rotas-ao-vivo');
+  await js("document.querySelector('.lista .item').click()");
+  await ate("document.querySelector('.mapa.alto .pino.entregador')", 'entregador no mapa da rota');
+  // posição nova: o pino anda sem recarregar a tela
+  const antes = await js("document.querySelector('.mapa.alto .pino.entregador').closest('.leaflet-marker-icon').style.transform");
+  await fetch(`${B}/api/e/${codigo}/posicao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lat: -23.556, lng: -46.64, precisao: 8 }) });
+  await ate(`document.querySelector('.mapa.alto .pino.entregador').closest('.leaflet-marker-icon').style.transform !== ${JSON.stringify(antes)}`, 'pino do entregador andar com a posição nova');
+  await foto('20-rota-ao-vivo');
+
+  // ── entregadores, resultados e link de acompanhamento ──
+  await js("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('← Rotas')).click()");
+  await ate("[...document.querySelectorAll('button')].some((b) => b.textContent === 'Entregadores')", 'botão de entregadores');
+  await clicarTexto('button', 'Entregadores');
+  await ate("document.querySelector('.gaveta .lista .item')", 'lista de entregadores');
+  await foto('21-entregadores');
+  await js("document.querySelector('.fundo-gaveta').click()");
+  await clicarTexto('#abas button', 'Resultados');
+  await ate("document.querySelector('.grade .numero')", 'tela de resultados');
+  await foto('22-resultados');
+  const pendente = vista.paradas.flatMap((p) => p.entregas).find((e) => e.id !== e1.id && e.id !== e2?.id);
+  const { link: linkAcomp } = await chamar(`/api/entregas/${pendente.id}/acompanhamento`, 'POST');
+  await tela(390, 800, true);
+  await cmd('Page.navigate', { url: linkAcomp }); await espera(900);
+  await ate("document.querySelector('.passos')", 'página de acompanhamento');
+  await ate("document.querySelector('.destaque-hora') || document.querySelector('h1')", 'situação da entrega no acompanhamento');
+  await espera(1200);
+  await foto('23-acompanhamento');
+  // aplicativo instalável: manifesto da rota e service worker respondem
+  const manifesto = await (await fetch(`${B}/e/${codigo}/manifesto.webmanifest`)).json();
+  if (manifesto.start_url !== `/e/${codigo}` || manifesto.icons.length !== 2) erros.push('manifesto do aplicativo fora do esperado');
+  for (const arq of ['/sw.js', '/assets/icone-192.png', '/assets/icone-512.png']) if (!(await fetch(B + arq)).ok) erros.push(`não respondeu: ${arq}`);
+
+  await tela(390, 800, true);
+  await ir('/');
+  await ate("document.querySelector('.passo')", 'início no celular');
+  await foto('16-inicio-celular');
+} finally {
+  ws.close();
+  edge.kill();
+  await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [CONTA]);
+  await dono.end();
+  await new Promise((ok) => servidor.close(ok));
+  await encerrarBanco();
+  // o Edge pode segurar o perfil por um instante depois de fechar; a pasta é temporária, não vale falhar por ela
+  await espera(500);
+  try { fs.rmSync(perfil, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* fica para a limpeza do sistema */ }
+}
+console.log(erros.length ? `\nERROS (${erros.length}):\n- ${erros.join('\n- ')}` : '\nSem erro de console.');
+process.exit(erros.length ? 1 : 0);

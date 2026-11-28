@@ -1,0 +1,131 @@
+# Onde paramos
+
+Atualizado em 28/11/2026. Leia isto antes de retomar.
+
+## Em uma frase
+
+O Despacho funciona inteiro no computador (campanha Vinhos 2026 carregada, rotas por ruas, tempo real,
+acompanhamento, resultados), mas **não está publicado nem versionado**: o entregador ainda não consegue usar da rua.
+
+## Como subir de novo
+
+1. Ligar o Postgres portátil do Bistroo (ver a memória `mesa-postgres-local`): porta 5433.
+2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
+3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
+
+Conferência: `npm test` (17 testes) e `node testes/telas.mjs` (percorre 26 telas no Edge sem janela).
+
+## O que espera resposta do Davi
+
+Para publicar, ficaram três perguntas sem resposta:
+
+1. Posso criar o repositório privado no GitHub e fazer o primeiro commit? (A pasta não tem `git init`.)
+2. Qual endereço usar (ex.: `despacho.` em algum domínio dele)?
+3. O banco fica no mesmo Postgres do Bistroo na VPS ou em um separado?
+
+O passo a passo da publicação está pronto em `docs/IMPLANTACAO.md`. O `Dockerfile` nunca foi construído (o
+computador não tem Docker): o primeiro build na VPS é também o primeiro teste dele.
+
+Outras pendências de decisão:
+
+- "Dr. Na Hora, Dr. Integração não contam": tratei como "clínica popular não vale como endereço do médico" e deixei
+  sem local os 9 que só tinham esse endereço. Se era para tirar esses médicos da lista, é cancelar as entregas.
+- O que significam os nomes em vermelho na lista de 2025 (PDF): nunca respondido.
+- Rentabilização do sistema: ele disse que pensa depois.
+
+## Estado da campanha Vinhos 2026
+
+| | |
+|---|---|
+| Entregas | 300 (269 mantidos de 2025 + 31 novos) |
+| Em rota (7 rotas de demonstração, 30/11/2026, limite 40) | 241 |
+| Em local sem ponto no mapa (7 locais) | 7 |
+| Sem local nenhum | 52 |
+| Locais com ponto | 89 de 96; 25 com ponto aproximado |
+
+O que é de mentira e precisa ser refeito antes de valer:
+
+- **A confirmação dos endereços.** Os 255 endereços foram marcados como confirmados em massa, a pedido do Davi, só
+  para ver as rotas. Ninguém ligou para conferir. Marca de tempo da primeira leva: `2026-11-27T20:20:56Z`.
+- **As 7 rotas.** São demonstração: data, limite de 40 e ausência de entregador foram escolhas minhas.
+- **O tempo parado por parada** (3 min + 1 min por entrega) é estimativa minha; a previsão de chegada depende dele.
+
+Locais ainda sem ponto, sem nenhuma fonte: Ao Lado da Isomed, Cliguia, Clínica Varizes, Femini, Privilege Center,
+Prosangue Caixa, Residencial Aquarius. Só quem entregou no ano passado sabe onde ficam.
+
+## Os 52 médicos sem local
+
+A fonte que resolve é a consulta de profissionais do CNES (em quais estabelecimentos cada médico atende). Eu não
+consigo rodar: a proteção de permissões barrou duas vezes. O programa está pronto e **nunca foi executado**:
+
+```
+node dados/imago/cnes-vinculos.mjs x dados/cnes/vinculos.json --inspecionar "RIVALDO FERNANDES FILHO"
+node dados/imago/cnes-vinculos.mjs dados/imago/medicos.json dados/cnes/vinculos.json
+```
+
+O Davi roda os dois (com `!` na frente, no prompt). O primeiro mostra o formato da resposta; é provável que algum
+nome de campo precise de ajuste antes do segundo.
+
+## O que foi construído (ordem em que entrou)
+
+1. Base: operação, importação por CSV, cadastro com endereços em três estados, locais, rotas, link do entregador,
+   folha de impressão, desfechos que corrigem o cadastro, isolamento por conta, API de integração.
+2. Lista anual pelo NetRis (`npm run netris:ranking`).
+3. Pesquisa de endereços: CNES (estabelecimentos), OpenStreetMap, ViaCEP, numeração métrica das ruas.
+4. Mapa: pinos em leque, ponto aproximado, visão Lista/Mapa em Locais, mapa geral das rotas.
+5. Rotas por ruas (OSRM): tempo de carro, linha pelas ruas, divisão por região, mover parada, trocar entregador.
+6. Ao vivo: posição do entregador, painel que se atualiza sozinho, previsão de chegada, fila sem sinal no celular.
+7. Acompanhamento para quem recebe, entregadores e distribuição automática, aba Resultados, página instalável.
+8. Publicação preparada: `Dockerfile`, `/saude`, migração na subida, `docs/IMPLANTACAO.md`.
+9. Uso na rua (27/11 à noite): página do entregador com a parada da vez em destaque, Navegar e Waze, concluídas
+   recolhidas; "Registrar todas" por parada (207 das 241 entregas em rota estão em parada com mais de um
+   destinatário; San Pietro tem 32); posição do celular no histórico de cada registro; planilha da operação.
+
+## O que falta para "tão bom quanto o iFood" (a régua que o Davi deu)
+
+Lista completa e ordenada, entregue ao Davi em 27/11 à noite (ver a seção seguinte). Resumo do que continua valendo:
+
+- Publicar com https (sem isso o celular não manda posição nem instala).
+- Aplicativo nativo: posição com a tela apagada e notificação de rota nova.
+- Trânsito: exige serviço pago de dados (Google, TomTom ou HERE).
+- Atribuição por proximidade em tempo real (coisa do uso no Bistroo).
+- OSRM próprio: o servidor público serve para a campanha, não para uso diário.
+- Teste em celular de verdade, na rua: nada do tempo real foi testado fora do navegador do computador.
+
+## Ordem combinada a partir de 27/11 à noite
+
+Pedido do Davi: deixar pronto o mais rápido possível para usar já nos vinhos e depois servir de modelo para
+integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra".
+
+**Bloco 1, para os vinhos saírem (nesta ordem):**
+
+1. Publicar com https. Depende das três respostas acima. Sem isso nada do que existe funciona no celular.
+2. Teste na rua com um celular de verdade: uma rota curta, localização ligada, um registro sem sinal.
+3. Dados de verdade: confirmar os endereços (a confirmação em massa foi de demonstração), os 52 sem local, os 7
+   locais sem ponto, refazer as rotas com dia, limite e entregadores reais.
+4. Horário de cada local (manhã, tarde, fecha no almoço) entrando na ordem das paradas. Hoje é só texto livre.
+5. Tela de acompanhamento do dia no painel: quem está atrasado, quem parou de mandar posição, o que falhou.
+6. Refazer a ordem a partir de onde o entregador está, quando ele pula uma parada.
+
+**Bloco 2, para virar modelo do Bistroo:**
+
+7. Entregador com acesso próprio (as rotas e os pedidos dele), no lugar de um link por rota; disponível/indisponível.
+8. Pedido avulso: entra pela API, é oferecido ao entregador livre mais próximo, ele aceita ou recusa.
+9. Coleta e entrega (retirar no restaurante, levar ao cliente) e hora em que o pedido fica pronto.
+10. Aviso de volta para o sistema de origem a cada mudança de situação (hoje o Bistroo teria de ficar perguntando).
+11. Mensagem automática para quem recebe (saiu, está chegando, entregue) pelo WhatsApp oficial; código de entrega.
+12. Área de entrega e taxa por distância; endereço escrito pelo cliente virando ponto no mapa.
+13. Acerto com o entregador (por entrega, por km) e avaliação da entrega.
+14. Infraestrutura de uso diário: servidor de rotas próprio, trânsito (pago), aplicativo instalado de verdade
+    (posição com a tela apagada, notificação), avisos ao vivo com mais de um servidor.
+
+## Onde estão as coisas
+
+| O quê | Onde |
+|---|---|
+| Código | `C:\Users\davic\despacho` (README.md explica a estrutura) |
+| Dados reais, fora de qualquer repositório | `despacho\dados\` (lista convertida, coleta do NetRis, CNES, OSM) |
+| Decisões de endereço de cada local e médico | `dados\imago\locais-pesquisados.mjs`, `pontos-rodada2.mjs`, `interpolar-pontos.mjs` |
+| Listas de origem | `C:\Users\davic\OneDrive\Desktop\Vinhos 2026\` (A, B e C) |
+| Lista de 2025 | `Downloads\VINHOS-part.-FINAL_1_ (1).pdf` |
+| Banco local | Postgres portátil, banco `despacho`, porta 5433 |

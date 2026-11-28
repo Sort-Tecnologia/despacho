@@ -1,0 +1,5 @@
+node_modules/
+.env
+# Dados reais (listas de destinatários, coletas, fotos de comprovante) nunca entram no repositório
+dados/
+testes/capturas/

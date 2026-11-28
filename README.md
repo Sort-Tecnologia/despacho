@@ -1,0 +1,128 @@
+# Despacho
+
+Sistema de entregas: lista do ano, cadastro de locais, rotas e comprovante. Nasceu para a entrega anual de
+vinhos da IMAGO aos médicos solicitantes e foi desenhado para servir também a entregas de restaurante (Bistroo).
+
+Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e JavaScript sem etapa de build.
+
+## Como funciona
+
+1. **Lista.** Uma operação (ex.: "Vinhos 2026") recebe a lista de destinatários por arquivo CSV.
+2. **Cadastro que aprende.** Cada destinatário tem endereços em três estados: *confirmado*, *herdado* (veio de
+   lista anterior, ninguém conferiu) e *falhou* (uma entrega bateu lá e a pessoa não estava mais).
+3. **Locais.** Um local é um prédio ou clínica e vira uma parada; vários destinatários recebem no mesmo local.
+   Dá para confirmar o prédio inteiro de uma vez e marcar o ponto no mapa.
+4. **Rotas.** Escolhem-se os locais (ou pede-se para dividir tudo em rotas por região), o sistema ordena as
+   paradas pelo tempo de carro a partir do ponto de partida, desenha o caminho pelas ruas e gera um link para o
+   entregador abrir no celular, sem senha. Dá para trocar o entregador, mover uma parada de uma rota para outra
+   e imprimir a folha.
+5. **Desfecho.** O entregador registra o que houve. É isso que corrige o cadastro para o ano seguinte:
+   entregue confirma o endereço; "mudou de endereço" marca o endereço como antigo e devolve a entrega sem local;
+   "não atende mais" tira a pessoa das próximas listas; ausente ou fechado devolve a entrega para a fila.
+   Na página dele a parada da vez fica em destaque (com Navegar e Waze), as seguintes abaixo e as concluídas
+   recolhidas. Parada com vários destinatários tem "Registrar todas": um nome de quem recebeu e uma foto valem
+   para todos, e dá para tirar da lista quem ficou de fora. De uma vez só entram entregue, ausente e local fechado.
+6. **Ano seguinte.** A lista nova entra só com nome e documento (CRM); quem já está no cadastro recebe o
+   endereço conhecido, e só os novos ficam sem local.
+
+## Ao vivo
+
+- O entregador liga "Compartilhar localização" na página dele; o celular manda a posição a cada 10 segundos e o
+  painel mostra o pino dele andando, no mapa da rota e no mapa geral. Do caminho só a última posição fica guardada,
+  e ela é apagada quando a rota termina. O que fica é a posição do celular na hora de cada registro (só com a
+  localização ligada): entra no histórico da entrega como parte do comprovante, com a distância até o ponto do local.
+- O painel se atualiza sozinho (Server-Sent Events em `/api/ao-vivo`): entrega registrada, rota alterada e posição
+  nova chegam sem recarregar. A bolinha verde no alto indica que a ligação está ativa.
+- Cada parada mostra a chegada prevista: tempo de carro de cada trecho mais o tempo parado nas anteriores
+  (`DESPACHO_ATENDIMENTO_PARADA_S`, padrão 180, e `DESPACHO_ATENDIMENTO_ENTREGA_S`, padrão 60).
+- Sem sinal, o registro do entregador fica guardado no celular e é enviado quando a conexão volta.
+
+Limites: a localização só funciona em endereço seguro (https, ou localhost no computador) e só enquanto a página
+do entregador está aberta com a tela acesa. Acompanhamento com a tela apagada exige aplicativo instalado.
+
+## Rodar no computador
+
+Precisa de Node 22.13 ou mais novo e de um Postgres (o portátil do Bistroo serve: `localhost:5433`, senhas "dev").
+
+```bash
+npm install
+npm run banco:local              # cria os papéis, o banco "despacho" e aplica as migrações
+npm run conta -- imago "IMAGO"   # cria a conta e mostra a senha do painel (rodar de novo troca a senha)
+npm start                        # http://localhost:3400
+```
+
+Testes: `npm test` (unidade e fluxo inteiro contra o banco local) e `node testes/telas.mjs` (abre as telas no
+Edge sem janela com dados fictícios, salva capturas e acusa erro de console).
+
+## Lista anual pelo NetRis
+
+```bash
+npm run netris:ranking -- --inicio 2025-11-27 --fim 2026-11-26 --top 300 --saida dados/lista-2026.csv
+```
+
+Baixa os atendimentos do período (só leitura, sem dado de paciente), conta os exames atendidos por médico
+solicitante, unifica cadastros repetidos e grava o CSV pronto para importar no painel. Precisa de
+`NETRIS_BASE_URL`, `NETRIS_TOKEN` e `NETRIS_FILIAL_ID` no `.env`. Dias já baixados não são baixados de novo.
+
+## Arquivo de importação
+
+CSV com `;` ou `,`. Só `nome` é obrigatório.
+
+| Coluna | Para quê |
+|---|---|
+| `nome` | Destinatário |
+| `documento` | Identificação estável (CRM, telefone). É por ela que o cadastro reconhece a pessoa no ano seguinte |
+| `local` | Local de entrega. Aceita alternativas com ` \| ` e complemento com ` :: ` (ex.: `San Pietro :: 3º andar \| Oncol`) |
+| `complemento`, `endereco`, `cidade` | Detalhes do primeiro local |
+| `posicao`, `pontos`, `origem`, `observacao`, `quantidade`, `descricao` | Informação da entrega |
+
+## Integração (Bistroo e outros)
+
+Com uma chave da conta (`POST /api/conta/chave-api`, pelo painel logado), outro sistema cria e consulta entregas:
+
+```
+POST /api/v1/entregas      Authorization: Bearer <chave>
+{ "ref_externa": "pedido-77", "destinatario": { "nome": "...", "telefone": "..." },
+  "local": { "nome": "Rua das Flores, 10", "lat": -7.2, "lng": -35.9 }, "descricao": "2 pizzas", "quantidade": 2 }
+
+GET /api/v1/entregas/pedido-77
+```
+
+A mesma `ref_externa` nunca cria duas entregas. As entregas da API caem numa operação contínua ("Pedidos").
+
+## Estrutura
+
+| Pasta | O que é |
+|---|---|
+| `banco/migracoes/` | Esquema (formato do dbmate). Toda tabela de dados tem `conta_id` e RLS forçado |
+| `src/regras.js` | Regras: importação, confirmação, rotas, desfechos |
+| `src/otimizar.js` | Ordem das paradas e divisão em rotas (funções puras; aceitam a matriz de tempos de carro) |
+| `src/ruas.js` | Trajeto por ruas (OSRM): tempo entre os pontos e desenho do caminho. Opcional: sem ele, linha reta |
+| `src/servidor.js` | Rotas HTTP: painel, entregador, API de integração |
+| `src/fontes/netris.mjs` | Lista anual a partir do NetRis |
+| `public/` | Painel, página do entregador e folha de impressão |
+| `dados/` | Dados reais e fotos de comprovante. Fora do repositório |
+
+## Limites conhecidos
+
+- O trajeto por ruas vem de um servidor OSRM (`DESPACHO_OSRM`; por padrão, o público de demonstração). Considera mão
+  de rua, não considera trânsito. Para uso contínuo (Bistroo), o certo é ter um servidor próprio.
+- O tempo mostrado é só o de direção: não inclui estacionar, subir e entregar em cada parada.
+- O link do entregador vale enquanto não for gerado outro para a mesma rota.
+- O mapa usa OpenStreetMap; a busca de endereço envia só o texto do endereço.
+
+## O que mais existe
+
+- **Acompanhamento para quem recebe.** Em cada entrega, "Gerar link de acompanhamento" cria um endereço sem senha
+  (`/a/<código>`) que mostra a situação da entrega e, com o entregador na rua, a chegada prevista, quantas paradas
+  faltam antes e o mapa. A API de integração já devolve esse link ao criar a entrega.
+- **Entregadores e distribuição.** Em Rotas, "Entregadores" cadastra quem entrega; "Distribuir entregadores"
+  reparte as rotas sem dono, equilibrando o tempo de trabalho de cada um no dia.
+- **Resultados.** A aba mostra quanto foi entregue, quanto de primeira, por que não entregou, o previsto contra o
+  real de cada rota e o total por entregador.
+- **Planilha.** "Baixar planilha" (em Entregas e em Resultados) traz a operação inteira, uma linha por entrega:
+  situação, quem recebeu, quando, quem registrou, em qual rota e a que distância do local. Abre direto no Excel.
+  As horas saem no fuso de `DESPACHO_FUSO` (padrão `America/Fortaleza`).
+- **Instalável no celular.** A página do entregador tem manifesto e service worker: pode ir para a tela inicial e
+  abre sem sinal (os registros feitos sem sinal ficam na fila do aparelho).
+- **Publicação.** `Dockerfile` na raiz e passo a passo em `docs/IMPLANTACAO.md`.

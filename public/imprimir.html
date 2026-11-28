@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="/assets/icone.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folha da rota</title>
+  <style>
+    body { font: 12px/1.35 system-ui, "Segoe UI", sans-serif; color: #000; margin: 24px; }
+    h1 { font-size: 18px; margin: 0 0 2px; }
+    .sub { color: #444; margin: 0 0 16px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; page-break-inside: auto; }
+    th, td { border: 1px solid #777; padding: 5px 7px; text-align: left; vertical-align: top; }
+    th { background: #eee; font-weight: 600; }
+    tr { page-break-inside: avoid; }
+    tr.parada td { background: #dfe6ef; font-weight: 700; font-size: 13px; }
+    td.n { width: 28px; text-align: center; }
+    td.assina { width: 30%; height: 30px; }
+    td.marca { width: 70px; }
+    .acoes { margin-bottom: 16px; }
+    @media print { .acoes { display: none; } body { margin: 10mm; } }
+  </style>
+</head>
+<body>
+  <div class="acoes"><button onclick="print()">Imprimir</button></div>
+  <h1 id="titulo">Rota</h1>
+  <p class="sub" id="sub"></p>
+  <table>
+    <thead><tr><th>Nº</th><th>Destinatário</th><th>Complemento</th><th>Qtd.</th><th>Recebido por (nome legível)</th><th>Resultado</th></tr></thead>
+    <tbody id="corpo"></tbody>
+  </table>
+  <script type="module">
+    import { api, el, dataBR, plural } from '/assets/comum.js';
+    const id = location.pathname.split('/')[2];
+    const r = await api(`/api/rotas/${id}`);
+    const entregas = r.paradas.flatMap((p) => p.entregas);
+    document.title = `${r.nome} · ${dataBR(r.dia)}`;
+    document.getElementById('titulo').textContent = `${r.operacao} · ${r.nome}`;
+    document.getElementById('sub').textContent = [dataBR(r.dia), r.entregador && `Entregador: ${r.entregador}`, plural(r.paradas.length, 'parada', 'paradas'), plural(entregas.length, 'entrega', 'entregas'),
+      r.km && `${String(r.km).replace('.', ',')} km`, r.minutos && `${r.minutos} min dirigindo`, r.partida && `Saída: ${r.partida.nome}`].filter(Boolean).join(' · ');
+    const corpo = document.getElementById('corpo');
+    let n = 0;
+    r.paradas.forEach((p, i) => {
+      corpo.append(el('tr.parada', el('td', { colspan: 6 }, `${i + 1}. ${p.nome}`, [p.endereco, p.cidade, p.observacao].filter(Boolean).length ? ` · ${[p.endereco, p.cidade, p.observacao].filter(Boolean).join(' · ')}` : '')));
+      for (const e of p.entregas) corpo.append(el('tr', el('td.n', ++n), el('td', e.nome), el('td', e.complemento), el('td.n', e.quantidade), el('td.assina', e.recebido_por), el('td.marca', e.estado === 'entregue' ? 'Entregue' : '')));
+    });
+  </script>
+</body>
+</html>

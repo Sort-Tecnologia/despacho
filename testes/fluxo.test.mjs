@@ -1,0 +1,344 @@
+// Teste do fluxo inteiro contra o Postgres local, numa conta de teste criada e apagada aqui.
+// Cobre: senha, importação, isolamento entre contas, confirmação, rota, link do entregador, desfechos e a
+// memória de endereços de uma campanha para a seguinte.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { URL_DONO, encerrarBanco } from '../src/banco.js';
+import { hashSenha } from '../src/seguranca.js';
+import { servidor } from '../src/servidor.js';
+import { assinar } from '../src/aovivo.js';
+
+// Nos testes o serviço de ruas fica desligado: as rotas saem em linha reta, sem depender da internet.
+process.env.DESPACHO_OSRM = 'off';
+const SUFIXO = Date.now().toString(36);
+const contas = { a: `teste-a-${SUFIXO}`, b: `teste-b-${SUFIXO}` };
+const SENHA = 'senha-de-teste';
+let base, dono;
+
+async function chamar(caminho, { metodo = 'GET', corpo, cookie, chave } = {}) {
+  const r = await fetch(base + caminho, {
+    method: metodo,
+    headers: { ...(corpo ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(chave ? { Authorization: `Bearer ${chave}` } : {}) },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
+  return { status: r.status, dados: await r.json().catch(() => null), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+}
+const entrar = async (conta) => (await chamar('/api/entrar', { metodo: 'POST', corpo: { conta, senha: SENHA } })).cookie;
+
+before(async () => {
+  dono = new pg.Client({ connectionString: URL_DONO });
+  await dono.connect();
+  for (const slug of Object.values(contas)) await dono.query('INSERT INTO despacho.contas (slug, nome, senha_hash) VALUES ($1, $1, $2)', [slug, hashSenha(SENHA)]);
+  await new Promise((ok) => servidor.listen(0, ok));
+  base = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(async () => {
+  await dono.query('DELETE FROM despacho.contas WHERE slug = ANY($1)', [Object.values(contas)]);
+  await dono.end();
+  await new Promise((ok) => servidor.close(ok));
+  await encerrarBanco();
+});
+
+test('senha errada não entra; sem sessão a API responde 401', async () => {
+  assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, senha: 'errada' } })).status, 401);
+  assert.equal((await chamar('/api/operacoes')).status, 401);
+});
+
+test('fluxo de uma campanha, do arquivo à entrega', async () => {
+  const cookie = await entrar(contas.a);
+  assert.ok(cookie, 'devia receber o cookie de sessão');
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Vinhos teste' } })).dados;
+
+  const csv = [
+    'nome;documento;local;complemento;posicao;pontos;origem',
+    'Ana Um;111/PB;Clínica Norte :: Sala 2 | Hospital Sul;;1;900;Mantido',
+    'Bruno Dois;222/PB;Clínica Norte;3º andar;2;800;Mantido',
+    'Carla Três;333/PB;Hospital Sul;;3;700;Mantido',
+    'Davi Quatro;444/PB;;;4;600;Novo',
+    'Ana Um;111/PB;Clínica Norte;;1;900;Mantido',
+  ].join('\n');
+  const imp = (await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv } })).dados;
+  assert.deepEqual({ entregas: imp.entregas, ja: imp.ja_estavam, novos: imp.destinatarios_novos, locais: imp.locais_novos, sem: imp.sem_local }, { entregas: 4, ja: 1, novos: 4, locais: 2, sem: 1 });
+
+  let resumo = (await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ total: resumo.total, sem_local: resumo.sem_local, a_confirmar: resumo.a_confirmar, prontas: resumo.prontas }, { total: 4, sem_local: 1, a_confirmar: 3, prontas: 0 });
+
+  // locais: coordenadas e ponto de partida
+  let locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const norte = locais.find((l) => l.nome === 'Clínica Norte'), sul = locais.find((l) => l.nome === 'Hospital Sul');
+  assert.equal(norte.pendentes, 2);
+  await chamar(`/api/locais/${norte.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.21, lng: -35.88 } });
+  await chamar(`/api/locais/${sul.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.24, lng: -35.9 } });
+  await chamar('/api/locais', { metodo: 'POST', cookie, corpo: { nome: 'Base', lat: -7.22, lng: -35.89, partida: true } });
+  assert.equal((await chamar(`/api/locais/${norte.id}`, { metodo: 'PATCH', cookie, corpo: { lat: 200, lng: 0 } })).status, 400);
+
+  // sem endereço confirmado não há rota
+  const semConfirmar = await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [norte.id, sul.id] } });
+  assert.equal(semConfirmar.status, 409);
+
+  // confirma o prédio inteiro de uma vez
+  assert.equal((await chamar(`/api/locais/${norte.id}/confirmar`, { metodo: 'POST', cookie, corpo: { operacao_id: op.id } })).dados.confirmados, 2);
+  const ent = (await chamar('/api/entregadores', { metodo: 'POST', cookie, corpo: { nome: 'João Entregador' } })).dados;
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', local_ids: [norte.id, sul.id], entregador_id: ent.id } })).dados;
+  assert.deepEqual({ entregas: rota.entregas, paradas: rota.paradas }, { entregas: 2, paradas: 1 });
+  assert.ok(rota.km > 0);
+
+  // link do entregador
+  const link = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link;
+  const codigo = link.split('/e/')[1];
+  const vista = (await chamar(`/api/e/${codigo}`)).dados;
+  assert.equal(vista.estado, 'liberada');
+  assert.equal(vista.paradas[0].entregas.length, 2);
+  const [ana, bruno] = ['Ana Um', 'Bruno Dois'].map((n) => vista.paradas[0].entregas.find((e) => e.nome === n));
+  assert.equal(ana.complemento, 'Sala 2');
+
+  // ao vivo: o painel ouve os avisos da conta; a conexão de avisos responde e fica aberta
+  const contaId = (await dono.query('SELECT id FROM despacho.contas WHERE slug = $1', [contas.a])).rows[0].id;
+  const avisos = [];
+  const pararDeOuvir = assinar(contaId, (ev) => avisos.push(ev));
+  const corte = new AbortController();
+  const fluxo = await fetch(`${base}/api/ao-vivo`, { headers: { Cookie: cookie }, signal: corte.signal });
+  assert.equal(fluxo.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+  assert.equal((await fetch(`${base}/api/ao-vivo`)).status, 401);
+
+  // posição do entregador: vale com a rota liberada, aparece no painel e avisa quem está olhando
+  assert.equal((await chamar(`/api/e/${codigo}/posicao`, { metodo: 'POST', corpo: { lat: 999, lng: 0 } })).status, 400);
+  assert.equal((await chamar(`/api/e/${codigo}/posicao`, { metodo: 'POST', corpo: { lat: -7.215, lng: -35.885, precisao: 12.4 } })).status, 200);
+  const comPosicao = (await chamar(`/api/rotas/${rota.id}`, { cookie })).dados;
+  assert.deepEqual({ lat: comPosicao.posicao.lat, lng: comPosicao.posicao.lng, precisao: comPosicao.posicao.precisao }, { lat: -7.215, lng: -35.885, precisao: 12 });
+  assert.ok(comPosicao.iniciada_em, 'a primeira posição marca o começo da rota');
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/mapa`, { cookie })).dados.posicoes[0].entregador, 'João Entregador');
+  assert.deepEqual(avisos.filter((a) => a.tipo === 'posicao').map((a) => [a.rota_id, a.lat]), [[rota.id, -7.215]]);
+  // posição em rajada: a segunda, logo em seguida, é aceita sem gravar nem avisar
+  assert.equal((await chamar(`/api/e/${codigo}/posicao`, { metodo: 'POST', corpo: { lat: -7.3, lng: -35.9 } })).dados.ignorada, true);
+  assert.equal((await chamar(`/api/rotas/${rota.id}`, { cookie })).dados.posicao.lat, -7.215);
+
+  // acompanhamento de quem recebe: link sem senha, mostra só a entrega dela
+  const acomp = (await chamar(`/api/entregas/${ana.id}/acompanhamento`, { metodo: 'POST', cookie })).dados.link;
+  const visto = (await chamar(`/api/a/${acomp.split('/a/')[1]}`)).dados;
+  assert.deepEqual({ remetente: visto.remetente, nome: visto.nome, a_caminho: visto.a_caminho, entregador: visto.entregador, antes: visto.paradas_antes, local: visto.local },
+    { remetente: contas.a, nome: 'Ana Um', a_caminho: true, entregador: 'João', antes: 0, local: 'Clínica Norte' });
+  assert.equal(visto.posicao.lat, -7.215);
+  assert.equal((await chamar('/api/a/codigo-que-nao-existe')).status, 404);
+  assert.equal((await chamar('/saude')).dados.ok, true);
+
+  // entregue exige quem recebeu
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue' } })).status, 400);
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } })).status, 200);
+  // Bruno mudou de endereço: a entrega volta sem local e o endereço fica marcado
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${bruno.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'mudou_endereco', observacao: 'foi para o Hospital Sul' } })).status, 200);
+  // desfecho repetido é recusado
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'ausente' } })).status, 409);
+
+  // os dois registros do entregador viraram aviso, com quem fez e o que houve; o recusado não
+  assert.deepEqual(avisos.filter((a) => a.tipo === 'desfecho').map((a) => [a.desfecho, a.nome, a.autor]),
+    [['entregue', 'Ana Um', 'João Entregador'], ['mudou_endereco', 'Bruno Dois', 'João Entregador']]);
+  pararDeOuvir();
+  corte.abort();
+
+  const depois = (await chamar(`/api/rotas/${rota.id}`, { cookie })).dados;
+  assert.equal(depois.estado, 'concluida');
+  // rota terminada: a posição do entregador não fica guardada, e ele não consegue mais mandar
+  assert.equal(depois.posicao, null);
+  // (o isolamento por conta vale até para o dono do banco: sem dizer a conta, a consulta não enxerga a rota)
+  assert.equal((await dono.query('SELECT 1 FROM despacho.rotas WHERE id = $1', [rota.id])).rowCount, 0);
+  await dono.query("SELECT set_config('despacho.conta_id', $1, false)", [contaId]);
+  assert.equal((await dono.query('SELECT posicao_lat FROM despacho.rotas WHERE id = $1', [rota.id])).rows[0].posicao_lat, null);
+  await dono.query("SELECT set_config('despacho.conta_id', '', false)");
+  assert.equal((await chamar(`/api/e/${codigo}/posicao`, { metodo: 'POST', corpo: { lat: -7.2, lng: -35.9 } })).status, 409);
+  assert.equal(depois.paradas[0].tentativas[0].desfecho, 'mudou_endereco');
+  resumo = (await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ entregues: resumo.entregues, sem_local: resumo.sem_local }, { entregues: 1, sem_local: 2 });
+
+  const brunoDet = (await chamar(`/api/entregas/${bruno.id}`, { cookie })).dados;
+  assert.equal(brunoDet.local_id, null);
+  assert.equal(brunoDet.enderecos.find((e) => e.local_nome === 'Clínica Norte').estado, 'falhou');
+  // painel corrige: novo local, já confirmado
+  const corrigida = (await chamar(`/api/entregas/${bruno.id}`, { metodo: 'PATCH', cookie, corpo: { local_id: sul.id, complemento: 'Ala B', confirmar_endereco: true } })).dados;
+  assert.equal(corrigida.endereco_estado, 'confirmado');
+
+  // depois de entregue, quem acompanha vê quem recebeu, e a posição do entregador some
+  const vistoDepois = (await chamar(`/api/a/${acomp.split('/a/')[1]}`)).dados;
+  assert.deepEqual({ estado: vistoDepois.estado, recebido: vistoDepois.recebido_por, a_caminho: vistoDepois.a_caminho, posicao: vistoDepois.posicao },
+    { estado: 'entregue', recebido: 'Recepção', a_caminho: false, posicao: null });
+
+  // resultados: uma entregue de primeira, uma tentativa sem sucesso por mudança de endereço
+  const res = (await chamar(`/api/operacoes/${op.id}/desempenho`, { cookie })).dados;
+  assert.deepEqual({ total: res.entregas.total, entregues: res.entregas.entregues, primeira: res.entregas.de_primeira, nova: res.entregas.aguardando_nova_tentativa },
+    { total: 4, entregues: 1, primeira: 1, nova: 1 });
+  assert.deepEqual(res.motivos, [{ desfecho: 'mudou_endereco', vezes: 1 }]);
+  assert.deepEqual(res.entregadores, [{ nome: 'João Entregador', registros: 2, entregues: 1 }]);
+  assert.deepEqual({ rota: res.rotas[0].nome, registros: res.rotas[0].registros, temReal: res.rotas[0].real_s >= 0 }, { rota: 'Rota 1', registros: 2, temReal: true });
+
+  // link antigo morre quando se gera outro
+  const novoLink = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link;
+  assert.notEqual(novoLink, link);
+  assert.equal((await chamar(`/api/e/${codigo}`)).status, 404);
+
+  // campanha do ano seguinte: sem local no arquivo, vale o endereço do cadastro (e nunca o que falhou)
+  const op2 = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Vinhos ano seguinte' } })).dados;
+  const imp2 = (await chamar(`/api/operacoes/${op2.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento\nAna Um;111/PB\nBruno Dois;222/PB\nEva Nova;555/PB' } })).dados;
+  assert.deepEqual({ novos: imp2.destinatarios_novos, cadastro: imp2.com_endereco_do_cadastro, sem: imp2.sem_local }, { novos: 1, cadastro: 2, sem: 1 });
+  const lista2 = (await chamar(`/api/operacoes/${op2.id}/entregas`, { cookie })).dados;
+  assert.equal(lista2.find((e) => e.nome === 'Ana Um').local_nome, 'Clínica Norte');
+  assert.equal(lista2.find((e) => e.nome === 'Bruno Dois').local_nome, 'Hospital Sul');
+  assert.equal(lista2.find((e) => e.nome === 'Ana Um').endereco_estado, 'confirmado');
+});
+
+test('dividir tudo em rotas junta locais vizinhos e respeita o limite por rota', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Divisão automática' } })).dados;
+  // cinco locais em linha, a oeste da base; o prédio "L3" tem mais entregas que o limite
+  const linhas = ['nome;documento;local'];
+  const quantos = { L1: 2, L2: 1, L3: 4, L4: 1, L5: 2, 'Sem Ponto': 1 };
+  let n = 0;
+  for (const [local, q] of Object.entries(quantos)) for (let i = 0; i < q; i++) linhas.push(`Pessoa ${++n};div-${n};${local}`);
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: linhas.join('\n') } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  for (const l of locais) {
+    const i = Number(/^L(\d)$/.exec(l.nome)?.[1]);
+    if (i) await chamar(`/api/locais/${l.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng: -35.89 - i * 0.01 } });
+    if (l.pendentes) await chamar(`/api/locais/${l.id}/confirmar`, { metodo: 'POST', cookie, corpo: { operacao_id: op.id } });
+  }
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', max_entregas: 0 } })).status, 400);
+  const r = (await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', max_entregas: 3 } })).dados;
+  // L1+L2 (3), L3 sozinho (4, acima do limite), L4+L5 (3); o local sem ponto fica de fora
+  assert.deepEqual(r.rotas.map((x) => [x.paradas, x.entregas]).sort(), [[1, 4], [2, 3], [2, 3]]);
+  assert.deepEqual({ fora: r.entregas_fora, sem: r.locais_sem_ponto }, { fora: 1, sem: 1 });
+  let resumo = (await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ em_rota: resumo.em_rota, pendentes: resumo.pendentes }, { em_rota: 10, pendentes: 1 });
+  // de novo, sem nada pronto com ponto: recusa em vez de criar rota vazia
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-10', max_entregas: 3 } })).status, 409);
+
+  // sem serviço de ruas a rota fica marcada como linha reta, com quilômetros estimados e sem minutos
+  const sozinha = r.rotas.find((x) => x.paradas === 1), dupla = r.rotas.find((x) => x.paradas === 2);
+  const det = (await chamar(`/api/rotas/${dupla.id}`, { cookie })).dados;
+  assert.deepEqual({ fonte: det.trajeto_fonte, minutos: det.minutos, temKm: det.km > 0 }, { fonte: 'reta', minutos: null, temKm: true });
+
+  // mover parada: a única parada de uma rota vai para outra; a rota de origem deixa de existir
+  const l3 = (await chamar(`/api/rotas/${sozinha.id}`, { cookie })).dados.paradas[0].local_id;
+  const mov = (await chamar(`/api/rotas/${sozinha.id}/paradas/${l3}/mover`, { metodo: 'POST', cookie, corpo: { rota_id: dupla.id } })).dados;
+  assert.deepEqual(mov, { rota_removida: true, movidas: 4 });
+  assert.equal((await chamar(`/api/rotas/${sozinha.id}`, { cookie })).status, 404);
+  const depois = (await chamar(`/api/rotas/${dupla.id}`, { cookie })).dados;
+  assert.equal(depois.paradas.length, 3);
+  assert.deepEqual(depois.paradas.map((p) => p.ordem), [1, 2, 3]);
+  // L3 fica entre os vizinhos de numeração, não no fim: entra onde menos alonga o caminho
+  const nomes = depois.paradas.map((p) => p.nome);
+  assert.ok(Math.abs(nomes.indexOf('L3') - nomes.indexOf(nomes.includes('L2') ? 'L2' : 'L4')) === 1, `ordem inesperada: ${nomes}`);
+  // tirar da rota: as entregas voltam para a fila
+  const tira = (await chamar(`/api/rotas/${dupla.id}/paradas/${l3}/mover`, { metodo: 'POST', cookie, corpo: {} })).dados;
+  assert.deepEqual(tira, { rota_removida: false, movidas: 4 });
+  resumo = (await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas;
+  assert.deepEqual({ em_rota: resumo.em_rota, pendentes: resumo.pendentes }, { em_rota: 6, pendentes: 5 });
+  // parada que não é da rota: recusa
+  assert.equal((await chamar(`/api/rotas/${dupla.id}/paradas/${l3}/mover`, { metodo: 'POST', cookie, corpo: {} })).status, 404);
+  // entregador da rota
+  const ent = (await chamar('/api/entregadores', { metodo: 'POST', cookie, corpo: { nome: 'Maria Entregadora' } })).dados;
+  assert.equal((await chamar(`/api/rotas/${dupla.id}`, { metodo: 'PATCH', cookie, corpo: { entregador_id: ent.id } })).dados.entregador, 'Maria Entregadora');
+  assert.equal((await chamar(`/api/rotas/${dupla.id}`, { metodo: 'PATCH', cookie, corpo: { entregador_id: 99999999 } })).status, 404);
+
+  // distribuição automática: a rota sem entregador vai para quem está com menos carga no dia
+  const outra = r.rotas.find((x) => x.id !== dupla.id && x.id !== sozinha.id);
+  const dist = (await chamar(`/api/operacoes/${op.id}/rotas/distribuir`, { metodo: 'POST', cookie })).dados;
+  assert.equal(dist.atribuidas.length, 1);
+  assert.equal(dist.atribuidas[0].rota, (await chamar(`/api/rotas/${outra.id}`, { cookie })).dados.nome);
+  assert.notEqual(dist.atribuidas[0].entregador, 'Maria Entregadora', 'a Maria já tinha uma rota no dia; a livre vai para outro');
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/distribuir`, { metodo: 'POST', cookie })).status, 409);
+  // entregador desativado some da lista de escolha, mas a rota que ele já tem continua dele
+  assert.equal((await chamar(`/api/entregadores/${ent.id}`, { metodo: 'PATCH', cookie, corpo: { ativo: false } })).dados.ativo, false);
+  assert.ok(!(await chamar('/api/entregadores', { cookie })).dados.some((g) => g.id === ent.id));
+});
+
+test('uma conta não enxerga nada da outra', async () => {
+  const [a, b] = [await entrar(contas.a), await entrar(contas.b)];
+  const opsA = (await chamar('/api/operacoes', { cookie: a })).dados;
+  assert.ok(opsA.length >= 2);
+  assert.deepEqual((await chamar('/api/operacoes', { cookie: b })).dados, []);
+  assert.equal((await chamar(`/api/operacoes/${opsA[0].id}/resumo`, { cookie: b })).status, 404);
+  assert.deepEqual((await chamar(`/api/operacoes/${opsA[0].id}/entregas`, { cookie: b })).dados, []);
+  const umaEntrega = (await chamar(`/api/operacoes/${opsA[0].id}/entregas`, { cookie: a })).dados[0];
+  assert.equal((await chamar(`/api/entregas/${umaEntrega.id}`, { cookie: b })).status, 404);
+  assert.equal((await chamar(`/api/entregas/${umaEntrega.id}`, { metodo: 'PATCH', cookie: b, corpo: { observacao: 'invasão' } })).status, 404);
+});
+
+test('API de integração cria a entrega uma vez só por referência', async () => {
+  const cookie = await entrar(contas.b);
+  assert.equal((await chamar('/api/v1/entregas', { metodo: 'POST', corpo: {} })).status, 401);
+  const { chave } = (await chamar('/api/conta/chave-api', { metodo: 'POST', cookie })).dados;
+  const pedido = { ref_externa: 'pedido-77', destinatario: { nome: 'Cliente do Restaurante', telefone: '83999990000' }, local: { nome: 'Rua das Flores, 10', lat: -7.2, lng: -35.9 }, descricao: '2 pizzas', quantidade: 2 };
+  const primeira = (await chamar('/api/v1/entregas', { metodo: 'POST', chave, corpo: pedido })).dados;
+  assert.equal(primeira.estado, 'pendente');
+  const segunda = (await chamar('/api/v1/entregas', { metodo: 'POST', chave, corpo: pedido })).dados;
+  assert.equal(segunda.id, primeira.id);
+  assert.equal(segunda.repetida, true);
+  assert.equal((await chamar('/api/v1/entregas/pedido-77', { chave })).dados.estado, 'pendente');
+  const ops = (await chamar('/api/operacoes', { cookie })).dados;
+  assert.deepEqual(ops.map((o) => [o.nome, o.tipo, o.entregas]), [['Pedidos', 'continua', 1]]);
+});
+
+test('parada com vários destinatários: registro de uma vez, posição no comprovante e planilha', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Lote; teste' } })).dados;
+  const csv = ['nome;documento;local', 'Lia Lote;901/PB;Prédio do Lote', 'Marcos Lote;902/PB;Prédio do Lote', 'Nina Lote;903/PB;Prédio do Lote', 'Otto Lote;904/PB;Prédio do Lote', '=Pedro Fórmula;905/PB;Casa do Lote'].join('\n');
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const predio = locais.find((l) => l.nome === 'Prédio do Lote'), casa = locais.find((l) => l.nome === 'Casa do Lote');
+  await chamar(`/api/locais/${predio.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.2, lng: -35.9 } });
+  await chamar(`/api/locais/${casa.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.21, lng: -35.91 } });
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-11', local_ids: [predio.id, casa.id], incluir_a_confirmar: true } })).dados;
+  assert.equal(rota.entregas, 5);
+  const codigo = (await chamar(`/api/rotas/${rota.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+  const vista = (await chamar(`/api/e/${codigo}`)).dados;
+  const doPredio = vista.paradas.find((p) => p.nome === 'Prédio do Lote').entregas;
+  const [lia, marcos, nina, otto] = ['Lia', 'Marcos', 'Nina', 'Otto'].map((n) => doPredio.find((e) => e.nome.startsWith(n)));
+  const pedro = vista.paradas.find((p) => p.nome === 'Casa do Lote').entregas[0];
+
+  const contaId = (await dono.query('SELECT id FROM despacho.contas WHERE slug = $1', [contas.a])).rows[0].id;
+  const avisos = [];
+  const parar = assinar(contaId, (ev) => avisos.push(ev));
+
+  // entregue exige quem recebeu, também em lote; lista vazia é recusada
+  assert.equal((await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [lia.id, marcos.id], desfecho: 'entregue' } })).status, 400);
+  assert.equal((await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [], desfecho: 'ausente' } })).status, 400);
+  // Otto sai antes, sozinho; depois o lote inclui o Otto de novo (reenvio) e uma entrega de outra conta/rota: são ignorados
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${otto.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'ausente' } })).status, 200);
+  // a 30 m do ponto do prédio (0,00027 grau de latitude)
+  const lote = (await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [lia.id, marcos.id, nina.id, otto.id, 999999999], desfecho: 'entregue', recebido_por: 'Portaria, Sr. Zé', lat: -7.20027, lng: -35.9, precisao: 8 } })).dados;
+  assert.deepEqual({ registradas: lote.registradas, ignoradas: lote.ignoradas }, { registradas: 3, ignoradas: 2 });
+  // um aviso só para as três, e não três
+  assert.deepEqual(avisos.filter((a) => a.tipo === 'desfecho' && a.quantas).map((a) => [a.desfecho, a.nome, a.quantas]), [['entregue', '3 entregas em Prédio do Lote', 3]]);
+  parar();
+
+  const liaDet = (await chamar(`/api/entregas/${lia.id}`, { cookie })).dados;
+  assert.deepEqual({ estado: liaDet.estado, recebido: liaDet.recebido_por }, { estado: 'entregue', recebido: 'Portaria, Sr. Zé' });
+  const ev = liaDet.eventos.find((v) => v.tipo === 'desfecho').detalhe;
+  assert.ok(ev.distancia_m >= 28 && ev.distancia_m <= 32, `distância do registro ao local: ${ev.distancia_m} m`);
+  assert.equal(ev.posicao.precisao, 8);
+  // sem posição no registro, o histórico não inventa distância
+  assert.equal((await chamar(`/api/entregas/${otto.id}`, { cookie })).dados.eventos[0].detalhe.distancia_m, undefined);
+
+  // a rota só fecha quando a última entrega é registrada
+  assert.equal((await chamar(`/api/rotas/${rota.id}`, { cookie })).dados.estado, 'liberada');
+  assert.equal((await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [pedro.id], desfecho: 'local_fechado' } })).dados.registradas, 1);
+  assert.equal((await chamar(`/api/rotas/${rota.id}`, { cookie })).dados.estado, 'concluida');
+
+  // planilha: abre no Excel (marca de UTF-8, ponto e vírgula), uma linha por entrega, sem fórmula vinda de nome
+  const r = await fetch(`${base}/api/operacoes/${op.id}/planilha`, { headers: { Cookie: cookie } });
+  assert.equal(r.headers.get('content-type'), 'text/csv; charset=utf-8');
+  assert.equal(r.headers.get('content-disposition'), 'attachment; filename="lote-teste.csv"');
+  const bytes = Buffer.from(await r.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  const linhas = bytes.toString('utf8').slice(1).trim().split('\r\n').map((l) => l.split(';'));
+  assert.equal(linhas.length, 6);
+  const col = (nome) => linhas[0].indexOf(nome);
+  const linhaDe = (n) => linhas.find((l) => l[col('Nome')].includes(n));
+  assert.deepEqual([linhaDe('Lia')[col('Situação')], linhaDe('Lia')[col('Recebido por')], linhaDe('Lia')[col('Rota')], linhaDe('Lia')[col('Dia da rota')]], ['Entregue', 'Portaria, Sr. Zé', 'Rota 1', '11/12/2026']);
+  assert.match(linhaDe('Lia')[col('Entregue em')], /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+  assert.ok(Number(linhaDe('Lia')[col('Distância do local (m)')]) >= 28);
+  // Otto voltou para a fila; o endereço dele nunca foi confirmado (a rota foi montada incluindo os a confirmar)
+  assert.deepEqual([linhaDe('Otto')[col('Situação')], linhaDe('Otto')[col('Última tentativa')], linhaDe('Otto')[col('Tentativas')]], ['Endereço a confirmar', 'Ausente', '1']);
+  assert.equal(linhaDe('Pedro')[col('Nome')], "'=Pedro Fórmula");
+  assert.equal((await fetch(`${base}/api/operacoes/${op.id}/planilha`)).status, 401);
+});

@@ -1,0 +1,22 @@
+{
+  "name": "despacho",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Despacho de entregas: lista do ano, cadastro de locais, rotas e comprovante de entrega",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/servidor.js",
+    "dev": "node --watch --env-file-if-exists=.env src/servidor.js",
+    "banco:local": "node --env-file-if-exists=.env banco/preparar-local.mjs",
+    "migrar": "node --env-file-if-exists=.env src/migrar.js",
+    "conta": "node --env-file-if-exists=.env src/criar-conta.mjs",
+    "netris:ranking": "node --env-file-if-exists=.env src/fontes/netris.mjs",
+    "test": "node --test \"testes/*.test.mjs\""
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

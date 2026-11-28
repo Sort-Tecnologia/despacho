@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="/assets/icone.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1d4f91">
+  <title>Acompanhar entrega</title>
+  <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/assets/estilo.css">
+  <style>
+    main { max-width: 520px; padding-top: 22px; }
+    .passos { display: grid; gap: 0; }
+    .passos li { list-style: none; display: flex; gap: 12px; align-items: flex-start; padding-bottom: 18px; position: relative; color: var(--suave); }
+    .passos li:last-child { padding-bottom: 0; }
+    .passos li::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #c9d0d8; background: #fff; flex: none; margin-top: 3px; z-index: 1; }
+    .passos li::after { content: ""; position: absolute; left: 6px; top: 17px; bottom: 0; width: 2px; background: #dfe4ea; }
+    .passos li:last-child::after { display: none; }
+    .passos li.feito { color: var(--tinta); }
+    .passos li.feito::before { background: var(--ok); border-color: var(--ok); }
+    .passos li.feito::after { background: var(--ok); }
+    .passos li.atual { color: var(--tinta); font-weight: 600; }
+    .passos li.atual::before { border-color: var(--marca); box-shadow: 0 0 0 4px var(--marca-clara); }
+    .destaque-hora { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  </style>
+</head>
+<body>
+  <main id="tela"><p class="suave">Carregando...</p></main>
+  <script src="/assets/leaflet/leaflet.js"></script>
+  <script type="module">
+    import { api, el, horaDaqui, horaBR, haQuanto, plural, DESFECHOS } from '/assets/comum.js';
+    const codigo = location.pathname.split('/a/')[1];
+    const tela = document.getElementById('tela');
+    const L = window.L;
+    let mapa, pinoEntregador, caixaMapa;
+
+    const pino = (classe, cor, texto) => L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="pino ${classe}" style="background:${cor}">${texto}</div>` });
+
+    async function carregar() {
+      let d;
+      try { d = await api(`/api/a/${codigo}`); }
+      catch (e) {
+        if (!tela.dataset.pronto) tela.replaceChildren(el('div.cartao.pilha', el('h2', 'Não foi possível abrir'), el('p.suave', e.message)));
+        return; // já tinha conteúdo: mantém na tela e tenta de novo depois
+      }
+      tela.dataset.pronto = '1';
+      const entregue = d.estado === 'entregue', encerrada = d.estado === 'falhou' || d.estado === 'cancelada';
+      const etapa = entregue ? 3 : d.a_caminho ? 2 : d.estado === 'em_rota' ? 1 : 0;
+      const passo = (n, texto, extra) => el('li' + (etapa > n || entregue ? '.feito' : etapa === n ? '.atual' : ''), el('div', el('div', texto), extra ? el('div.pequeno.suave', { style: 'font-weight:400' }, extra) : null));
+      const tentativa = !entregue && !encerrada && d.tentativas > 0 && !d.a_caminho
+        ? ({ ausente: 'Passamos no local e não encontramos quem recebesse. Vamos tentar de novo.', local_fechado: 'Passamos e o local estava fechado. Vamos tentar de novo.', mudou_endereco: 'Passamos no endereço que tínhamos e você não atende mais lá. Estamos atualizando o endereço.' })[d.desfecho] : null;
+
+      const topo = encerrada
+        ? el('div.cartao.pilha', el('h1', d.estado === 'cancelada' ? 'Entrega cancelada' : 'Entrega não concluída'), el('p.suave', `Fale com ${d.remetente} para combinar.`))
+        : entregue
+          ? el('div.cartao.pilha', el('p.suave', 'Entregue'), el('div.destaque-hora', horaBR(d.entregue_em).split(' ')[1] ?? ''), el('p', `Recebido por ${d.recebido_por} em ${horaBR(d.entregue_em).split(' ')[0]}.`))
+          : d.a_caminho
+            ? el('div.cartao.pilha', el('p.suave', d.previsao_s != null ? 'Chegada prevista' : 'A caminho'),
+                d.previsao_s != null ? el('div.destaque-hora', horaDaqui(d.previsao_s)) : null,
+                el('p', [d.entregador ? `${d.entregador} está fazendo a rota` : 'O entregador está na rua', d.paradas_antes ? `${plural(d.paradas_antes, 'parada', 'paradas')} antes da sua` : 'a sua é a próxima parada'].join(' · ') + '.'),
+                d.previsao_s != null ? el('p.suave.pequeno', 'A previsão muda conforme a rota anda.') : null)
+            : el('div.cartao.pilha', el('h1', d.estado === 'em_rota' ? 'Sua entrega sai em breve' : 'Sua entrega está sendo preparada'), tentativa ? el('p.aviso', tentativa) : el('p.suave', 'Avisamos por aqui quando o entregador sair.'));
+
+      caixaMapa ??= el('div.mapa');
+      const temMapa = d.a_caminho && (d.posicao || d.destino);
+      tela.replaceChildren(el('div.pilha',
+        el('div', el('p.suave.pequeno', `Entrega de ${d.remetente}`), el('h2', `Para ${d.nome}`), el('p.suave', [d.local, d.complemento].filter(Boolean).join(' · '))),
+        topo,
+        temMapa ? caixaMapa : null,
+        temMapa && d.posicao ? el('p.suave.pequeno', `Posição do entregador atualizada ${haQuanto(d.posicao.em)}.`) : null,
+        encerrada ? null : el('ul.passos.cartao', { style: 'margin:0' },
+          passo(0, 'Entrega registrada'), passo(1, 'Na rota do dia'), passo(2, 'Saiu para entrega'), passo(3, 'Entregue'))));
+
+      if (!temMapa) return;
+      if (!mapa) {
+        const centro = d.posicao ?? d.destino;
+        mapa = L.map(caixaMapa, { zoomControl: false }).setView([centro.lat, centro.lng], 15);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+        if (d.destino) L.marker([d.destino.lat, d.destino.lng], { icon: pino('', '#1a7f4b', '•') }).bindTooltip('Local da entrega').addTo(mapa);
+      }
+      setTimeout(() => mapa.invalidateSize(), 60);
+      if (d.posicao) {
+        if (pinoEntregador) pinoEntregador.setLatLng([d.posicao.lat, d.posicao.lng]);
+        else pinoEntregador = L.marker([d.posicao.lat, d.posicao.lng], { icon: pino('entregador', '#16202c', (d.entregador ?? 'E').charAt(0)), zIndexOffset: 1000 }).addTo(mapa);
+        if (d.destino) mapa.fitBounds(L.latLngBounds([[d.posicao.lat, d.posicao.lng], [d.destino.lat, d.destino.lng]]).pad(0.3), { animate: false, maxZoom: 16 });
+        else mapa.setView([d.posicao.lat, d.posicao.lng]);
+      }
+    }
+    await carregar();
+    // atualiza sozinha enquanto a página está aberta e à vista
+    setInterval(() => { if (!document.hidden) carregar(); }, 15_000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) carregar(); });
+  </script>
+</body>
+</html>

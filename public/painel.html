@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="/assets/icone.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Despacho</title>
+  <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/assets/estilo.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="dentro">
+      <div class="entre">
+        <div class="linha">
+          <span class="marca">Despacho</span>
+          <select id="operacao" aria-label="Operação"></select>
+          <button class="liso" id="nova-operacao" title="Criar outra operação">+ Nova</button>
+        </div>
+        <div class="linha">
+          <span class="vivo" title="Verde: a tela está recebendo as atualizações ao vivo"></span>
+          <span class="suave pequeno" id="conta"></span>
+          <button class="liso" id="sair">Sair</button>
+        </div>
+      </div>
+      <nav class="abas" role="tablist" id="abas">
+        <button role="tab" data-aba="inicio">Início</button>
+        <button role="tab" data-aba="entregas">Entregas</button>
+        <button role="tab" data-aba="locais">Locais</button>
+        <button role="tab" data-aba="rotas">Rotas</button>
+        <button role="tab" data-aba="resultados">Resultados</button>
+      </nav>
+    </div>
+  </header>
+  <main id="tela"></main>
+  <div id="gaveta-raiz"></div>
+  <script src="/assets/leaflet/leaflet.js"></script>
+  <script type="module" src="/assets/painel.js"></script>
+</body>
+</html>
