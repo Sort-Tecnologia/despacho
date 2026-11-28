@@ -14,7 +14,7 @@ acompanhamento, resultados) e está versionado (repositório privado `davicavalc
 2. Na pasta `C:\Users\davic\despacho`: `npm start` → http://localhost:3400
 3. Conta `imago`. Se a senha se perdeu: `npm run conta -- imago` gera outra e mostra uma vez.
 
-Conferência: `npm test` (25 testes) e `node testes/telas.mjs` (percorre 27 telas no Edge sem janela).
+Conferência: `npm test` (26 testes) e `node testes/telas.mjs` (percorre 29 telas no Edge sem janela).
 
 ## O que espera resposta do Davi
 
@@ -116,6 +116,12 @@ integrar ao cardápio (Bistroo), "se baseando no iFood mas sem a parte da compra
 5. FEITO (27/11): acompanhamento do dia, como alertas na lista de rotas e no Início (sem tela nova).
 6. FEITO (27/11): "Deixar para depois" na parada da vez e reordenação do que falta quando o entregador faz uma
    parada fora da ordem (migração `20261128090000_paradas_adiadas`).
+
+7. FEITO (27/11, pedido do Davi: "redesign visual" e "link para instalar no celular"): identidade nova (índigo,
+   logo, mapa em tons neutros), Rotas com mapa em tela cheia, paradas em linha do tempo, página do entregador
+   refeita (parada da vez, ação presa embaixo, seguintes recolhidas) e o aplicativo do entregador com link fixo
+   (`/m/<código>`, migração `20261128110000_acessos`). É o item 7 do bloco 2, adiantado. `npm run demo` monta
+   uma conta de demonstração. O redesenho ainda não foi visto nem aprovado por ele.
 
 Do bloco 1 só resta o que depende do Davi e da rua: publicar (1), testar com celular (2) e os dados reais (3).
 

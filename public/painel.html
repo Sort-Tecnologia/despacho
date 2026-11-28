@@ -11,18 +11,7 @@
 <body>
   <header class="topo">
     <div class="dentro">
-      <div class="entre">
-        <div class="linha">
-          <span class="marca">Despacho</span>
-          <select id="operacao" aria-label="Operação"></select>
-          <button class="liso" id="nova-operacao" title="Criar outra operação">+ Nova</button>
-        </div>
-        <div class="linha">
-          <span class="vivo" title="Verde: a tela está recebendo as atualizações ao vivo"></span>
-          <span class="suave pequeno" id="conta"></span>
-          <button class="liso" id="sair">Sair</button>
-        </div>
-      </div>
+      <a class="logo" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f46e5"/><path d="M10.5 20.5C10.5 14 21.5 17.5 21.5 12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="10.5" cy="22" r="2.7" fill="#fff"/><circle cx="21.5" cy="9.5" r="3" fill="none" stroke="#fff" stroke-width="2.6"/></svg>Despacho</a>
       <nav class="abas" role="tablist" id="abas">
         <button role="tab" data-aba="inicio">Início</button>
         <button role="tab" data-aba="entregas">Entregas</button>
@@ -30,6 +19,12 @@
         <button role="tab" data-aba="rotas">Rotas</button>
         <button role="tab" data-aba="resultados">Resultados</button>
       </nav>
+      <div class="topo-fim">
+        <select id="operacao" aria-label="Operação"></select>
+        <button class="liso" id="nova-operacao" title="Criar outra operação">+ Nova</button>
+        <span class="conta"><span class="vivo" title="Verde: a tela está recebendo as atualizações ao vivo"></span><span id="conta"></span></span>
+        <button class="liso" id="sair">Sair</button>
+      </div>
     </div>
   </header>
   <main id="tela"></main>

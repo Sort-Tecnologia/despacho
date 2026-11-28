@@ -138,3 +138,22 @@ export function lerCoordenada(texto) {
   const lat = Number(m[1].replace(',', '.')), lng = Number(m[2].replace(',', '.'));
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
 }
+
+// ── identidade ──────────────────────────────────────────────────────────────
+const noSvg = (texto) => { const t = document.createElement('template'); t.innerHTML = texto; return t.content.firstChild; };
+/** A marca do Despacho (desenho fixo, sem dado de ninguém). */
+export const logo = () => noSvg("<svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><rect width=\"32\" height=\"32\" rx=\"9\" fill=\"#4f46e5\"/><path d=\"M10.5 20.5C10.5 14 21.5 17.5 21.5 12\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.6\" stroke-linecap=\"round\"/><circle cx=\"10.5\" cy=\"22\" r=\"2.7\" fill=\"#fff\"/><circle cx=\"21.5\" cy=\"9.5\" r=\"3\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.6\"/></svg>");
+const ICONES = {
+  navegar: '<path d="M3 11l18-8-8 18-2-8z"/>',
+  baixar: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>',
+  seta: '<path d="M9 6l6 6-6 6"/>',
+  volta: '<path d="M15 6l-6 6 6 6"/>',
+  certo: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  celular: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 17.500h2"/>',
+  relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  telefone: '<path d="M5 4h4l2 5-2.500 1.500a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>',
+  atualizar: '<path d="M20 11a8 8 0 10-2.300 5.700M20 5v6h-6"/>',
+};
+/** Ícone de traço, na cor do texto em volta. */
+export const icone = (nome) => noSvg(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome].replace(/(\d)\.(\d)00/g, '$1.$2')}</svg>`);

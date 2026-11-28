@@ -14,7 +14,8 @@
     "migrar": "node --env-file-if-exists=.env src/migrar.js",
     "conta": "node --env-file-if-exists=.env src/criar-conta.mjs",
     "netris:ranking": "node --env-file-if-exists=.env src/fontes/netris.mjs",
-    "test": "node --test \"testes/*.test.mjs\""
+    "test": "node --test \"testes/*.test.mjs\"",
+    "demo": "node --env-file-if-exists=.env banco/demonstracao.mjs"
   },
   "dependencies": {
     "pg": "^8.23.1"

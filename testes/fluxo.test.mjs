@@ -497,3 +497,57 @@ test('entregador sai do roteiro: deixa uma parada para depois e o que falta é r
   assert.equal((await chamar(`/api/e/${codigo}/paradas/${b.id}/adiar`, { metodo: 'POST' })).status, 409);
   parar();
 });
+
+test('aplicativo do entregador: link fixo, só as rotas dele, e o acesso cai quando deve', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Aplicativo' } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento;local\nRita App;501/PB;Local App Um\nSaulo App;502/PB;Local App Dois' } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const [um, dois] = ['Local App Um', 'Local App Dois'].map((n) => locais.find((l) => l.nome === n));
+  const [maria, pedro] = await Promise.all(['Maria Motorista', 'Pedro Motorista'].map(async (nome) => (await chamar('/api/entregadores', { metodo: 'POST', cookie, corpo: { nome } })).dados));
+  const rotaDe = async (local, entregador) => (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-14', local_ids: [local.id], entregador_id: entregador.id, incluir_a_confirmar: true } })).dados;
+  const rMaria = await rotaDe(um, maria), rPedro = await rotaDe(dois, pedro);
+
+  // o link é sempre o mesmo, até alguém pedir para trocar
+  const pedir = async (g, corpo = {}) => (await chamar(`/api/entregadores/${g.id}/link`, { metodo: 'POST', cookie, corpo })).dados.link;
+  const link = await pedir(maria);
+  assert.equal(await pedir(maria), link);
+  const codigo = link.split('/m/')[1];
+  assert.equal((await chamar('/api/entregadores/999999/link', { metodo: 'POST', cookie, corpo: {} })).status, 404);
+  assert.equal((await fetch(`${base}/m/${codigo}`)).status, 200);
+  assert.equal((await (await fetch(`${base}/m/${codigo}/manifesto.webmanifest`)).json()).start_url, `/m/${codigo}`);
+  // aberta pelo aplicativo, a rota instala o aplicativo (e não a rota)
+  assert.equal((await (await fetch(`${base}/e/g.${codigo}.${rMaria.id}/manifesto.webmanifest`)).json()).start_url, `/m/${codigo}`);
+
+  // rota ainda sendo montada não aparece; liberada, aparece sozinha, sem link de rota
+  let app = (await chamar(`/api/m/${codigo}`)).dados;
+  assert.deepEqual({ quem: app.entregador, remetente: app.remetente, rotas: app.rotas.length }, { quem: 'Maria Motorista', remetente: contas.a, rotas: 0 });
+  assert.equal((await chamar(`/api/e/g.${codigo}.${rMaria.id}`)).status, 404);
+  await chamar(`/api/rotas/${rMaria.id}/link`, { metodo: 'POST', cookie });
+  await chamar(`/api/rotas/${rPedro.id}/link`, { metodo: 'POST', cookie });
+  app = (await chamar(`/api/m/${codigo}`)).dados;
+  assert.deepEqual(app.rotas.map((r) => [r.id, r.estado, r.entregas, r.faltam]), [[rMaria.id, 'liberada', 1, 1]]);
+
+  // pela rota do aplicativo ela registra a entrega; a rota do Pedro não abre com o código dela
+  const vista = (await chamar(`/api/e/g.${codigo}.${rMaria.id}`)).dados;
+  assert.equal(vista.paradas[0].nome, 'Local App Um');
+  assert.equal((await chamar(`/api/e/g.${codigo}.${rPedro.id}`)).status, 404);
+  assert.equal((await chamar(`/api/e/g.${codigo}.${rPedro.id}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [1], desfecho: 'ausente' } })).status, 404);
+  assert.equal((await chamar(`/api/e/g.${codigo}.${rMaria.id}/entregas/${vista.paradas[0].entregas[0].id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } })).status, 200);
+  assert.deepEqual((await chamar(`/api/m/${codigo}`)).dados.rotas.map((r) => [r.estado, r.faltam]), [['concluida', 0]]);
+  assert.equal((await chamar(`/api/entregas/${vista.paradas[0].entregas[0].id}`, { cookie })).dados.eventos[0].autor, 'Maria Motorista');
+
+  // a rota do Pedro passa para a Maria: aparece no aplicativo dela na hora
+  await chamar(`/api/rotas/${rPedro.id}`, { metodo: 'PATCH', cookie, corpo: { entregador_id: maria.id } });
+  assert.equal((await chamar(`/api/e/g.${codigo}.${rPedro.id}`)).status, 200);
+
+  // trocar o link derruba o anterior; tirar a entregadora da lista derruba o acesso
+  const novo = await pedir(maria, { trocar: true });
+  assert.notEqual(novo, link);
+  assert.equal((await chamar(`/api/m/${codigo}`)).status, 404);
+  assert.equal((await chamar(`/api/m/${novo.split('/m/')[1]}`)).status, 200);
+  await chamar(`/api/entregadores/${maria.id}`, { metodo: 'PATCH', cookie, corpo: { ativo: false } });
+  assert.equal((await chamar(`/api/m/${novo.split('/m/')[1]}`)).status, 404);
+  // outra conta não usa o código de ninguém para pedir link
+  assert.equal((await chamar(`/api/entregadores/${pedro.id}/link`, { metodo: 'POST', cookie: await entrar(contas.b), corpo: {} })).status, 404);
+});

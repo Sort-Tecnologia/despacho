@@ -60,7 +60,7 @@ function contarErro(quem) {
 
 // ── rotas ───────────────────────────────────────────────────────────────────
 const rotas = [];
-/** acesso: 'aberto' | 'painel' (sessão, com banco) | 'sessao' (sessão, sem abrir transação) | 'entregador' (código do link) | 'acompanhamento' (código de quem recebe) | 'api' (chave da conta) */
+/** acesso: 'aberto' | 'painel' (sessão, com banco) | 'sessao' (sessão, sem abrir transação) | 'entregador' (código do link da rota, ou do aplicativo + rota) | 'motorista' (código do aplicativo) | 'acompanhamento' (código de quem recebe) | 'api' (chave da conta) */
 function rota(metodo, caminho, acesso, fn) {
   const nomes = [];
   const re = new RegExp('^' + caminho.replace(/:([a-z_]+)/g, (_, n) => { nomes.push(n); return '([^/]+)'; }) + '$');
@@ -75,14 +75,24 @@ rota('GET', '/rotas/:id/imprimir', 'painel', (c) => arquivo(c.res, path.join(PUB
 rota('GET', '/a/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'acompanhar.html')));
 // service worker na raiz, para valer para as páginas do entregador e do acompanhamento
 rota('GET', '/sw.js', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'sw.js')));
-// manifesto por rota: o atalho instalado no celular abre direto a rota daquele entregador
-rota('GET', '/e/:codigo/manifesto.webmanifest', 'aberto', (c) => {
-  c.res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
-  c.res.end(JSON.stringify({
-    name: 'Rota de entregas', short_name: 'Rota', lang: 'pt-BR', display: 'standalone', orientation: 'portrait',
-    start_url: `/e/${c.p.codigo}`, scope: '/', background_color: '#ffffff', theme_color: '#1d4f91',
+// Aplicativo do entregador: /m/<código> é o endereço fixo dele (as rotas que estão com ele). É esse que se instala.
+rota('GET', '/m/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'app.html')));
+// Código de rota aberta pelo aplicativo: g.<código do aplicativo>.<número da rota>
+const CODIGO_APP = /^g\.([\w-]+)\.(\d+)$/;
+function manifesto(res, inicio, nome, curto) {
+  res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
+  res.end(JSON.stringify({
+    name: nome, short_name: curto, lang: 'pt-BR', display: 'standalone', orientation: 'portrait',
+    start_url: inicio, scope: '/', background_color: '#ffffff', theme_color: '#ffffff',
     icons: [{ src: '/assets/icone-192.png', sizes: '192x192', type: 'image/png' }, { src: '/assets/icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
   }));
+}
+rota('GET', '/m/:codigo/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, `/m/${c.p.codigo}`, 'Despacho', 'Despacho'));
+// rota aberta pelo link avulso: o atalho abre direto aquela rota; aberta pelo aplicativo, instala o aplicativo
+rota('GET', '/e/:codigo/manifesto.webmanifest', 'aberto', (c) => {
+  const app = CODIGO_APP.exec(c.p.codigo);
+  if (app) manifesto(c.res, `/m/${app[1]}`, 'Despacho', 'Despacho');
+  else manifesto(c.res, `/e/${c.p.codigo}`, 'Rota de entregas', 'Rota');
 });
 // saúde: para o painel de hospedagem saber se o serviço está de pé (inclui o banco)
 rota('GET', '/saude', 'aberto', async () => { await plataforma('SELECT 1'); return { ok: true }; });
@@ -160,6 +170,26 @@ rota('POST', '/api/entregadores', 'painel', async (c) => {
   if (!nome.trim()) throw new R.Recusa('Informe o nome.');
   return c.q.um('INSERT INTO entregadores (nome, telefone) VALUES ($1, $2) RETURNING id, nome, telefone', [nome.trim().slice(0, 80), String(telefone).slice(0, 30)]);
 });
+
+// Link do aplicativo do entregador. Devolve o que já existe; `trocar` gera outro e derruba o anterior.
+rota('POST', '/api/entregadores/:id/link', 'painel', async (c) => {
+  const id = numero(c.p.id);
+  const { trocar = false } = await corpoJson(c.req);
+  if (!(await c.q.um('SELECT 1 FROM entregadores WHERE id = $1 AND ativo', [id]))) throw new R.Recusa('Entregador não encontrado.', 404);
+  let acesso = trocar ? null : await plataforma.um('SELECT codigo FROM acessos WHERE conta_id = $1 AND entregador_id = $2 AND revogado_em IS NULL', [c.conta, id]);
+  if (!acesso) {
+    await plataforma('UPDATE acessos SET revogado_em = now() WHERE conta_id = $1 AND entregador_id = $2 AND revogado_em IS NULL', [c.conta, id]);
+    acesso = { codigo: novoCodigo() };
+    await plataforma('INSERT INTO acessos (codigo, conta_id, entregador_id) VALUES ($1, $2, $3)', [acesso.codigo, c.conta, id]);
+  }
+  return { link: `${enderecoPublico(c.req)}/m/${acesso.codigo}` };
+});
+// o que o aplicativo mostra: quem é e as rotas que estão com ele
+rota('GET', '/api/m/:codigo', 'motorista', async (c) => ({
+  entregador: c.entregadorNome,
+  remetente: (await plataforma.um('SELECT nome FROM contas WHERE id = $1', [c.conta])).nome,
+  rotas: await R.rotasDoEntregador(c.q, c.entregadorId),
+}));
 
 rota('PATCH', '/api/entregadores/:id', 'painel', async (c) => R.salvarEntregador(c.q, numero(c.p.id), await corpoJson(c.req)));
 rota('POST', '/api/operacoes/:id/rotas/distribuir', 'painel', async (c) => { c.avisar({ tipo: 'rotas' }); return R.distribuirEntregadores(c.q, numero(c.p.id)); });
@@ -381,6 +411,14 @@ async function atender(req, res) {
         res.writeHead(302, { ...CABECALHOS, Location: '/' });
         return res.end();
       }
+    } else if (r.acesso === 'motorista' || (r.acesso === 'entregador' && CODIGO_APP.test(c.p.codigo))) {
+      // pelo aplicativo: o código é do entregador; a rota (quando há) vem junto e é conferida dentro da transação
+      const partes = CODIGO_APP.exec(c.p.codigo);
+      const acesso = await plataforma.um('SELECT conta_id, entregador_id FROM acessos WHERE codigo = $1 AND revogado_em IS NULL', [partes ? partes[1] : c.p.codigo]);
+      if (!acesso) throw new R.Recusa('Link do aplicativo inválido ou substituído. Peça um novo a quem organiza as entregas.', 404);
+      c.conta = acesso.conta_id;
+      c.entregadorId = acesso.entregador_id;
+      if (partes) c.rotaId = Number(partes[2]);
     } else if (r.acesso === 'entregador') {
       const link = await plataforma.um('SELECT conta_id, rota_id FROM links WHERE token_hash = $1 AND revogado_em IS NULL', [resumo(c.p.codigo)]);
       if (!link) throw new R.Recusa('Link inválido ou substituído. Peça um novo a quem montou a rota.', 404);
@@ -397,7 +435,17 @@ async function atender(req, res) {
       if (!reg) throw new R.Recusa('Chave de API ausente ou inválida.', 401);
       c.conta = reg.id;
     }
-    const saida = await comConta(c.conta, (q) => { c.q = q; return r.fn(c); });
+    const saida = await comConta(c.conta, async (q) => {
+      c.q = q;
+      if (c.entregadorId) {
+        // quem saiu da lista de entregadores perde o aplicativo; rota que mudou de mãos (ou voltou a ser montada) some dele
+        const g = await q.um('SELECT nome FROM entregadores WHERE id = $1 AND ativo', [c.entregadorId]);
+        if (!g) throw new R.Recusa('Este acesso foi desativado. Fale com quem organiza as entregas.', 404);
+        c.entregadorNome = g.nome;
+        if (c.rotaId && !(await q.um("SELECT 1 FROM rotas WHERE id = $1 AND entregador_id = $2 AND estado <> 'montando'", [c.rotaId, c.entregadorId]))) throw new R.Recusa('Essa rota não está mais com você. Volte para a lista de rotas.', 404);
+      }
+      return r.fn(c);
+    });
     for (const evento of avisos) publicar(c.conta, evento); // só depois de gravado: quem recebe o aviso já encontra o dado
     responder(saida);
     for (const fn of depois) fn();

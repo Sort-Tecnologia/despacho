@@ -5,7 +5,7 @@
   <link rel="icon" href="/assets/icone.svg">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#1d4f91">
+  <meta name="theme-color" content="#ffffff">
   <title>Acompanhar entrega</title>
   <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
   <link rel="stylesheet" href="/assets/estilo.css">
@@ -77,12 +77,12 @@
         const centro = d.posicao ?? d.destino;
         mapa = L.map(caixaMapa, { zoomControl: false }).setView([centro.lat, centro.lng], 15);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
-        if (d.destino) L.marker([d.destino.lat, d.destino.lng], { icon: pino('', '#1a7f4b', '•') }).bindTooltip('Local da entrega').addTo(mapa);
+        if (d.destino) L.marker([d.destino.lat, d.destino.lng], { icon: pino('', '#067647', '•') }).bindTooltip('Local da entrega').addTo(mapa);
       }
       setTimeout(() => mapa.invalidateSize(), 60);
       if (d.posicao) {
         if (pinoEntregador) pinoEntregador.setLatLng([d.posicao.lat, d.posicao.lng]);
-        else pinoEntregador = L.marker([d.posicao.lat, d.posicao.lng], { icon: pino('entregador', '#16202c', (d.entregador ?? 'E').charAt(0)), zIndexOffset: 1000 }).addTo(mapa);
+        else pinoEntregador = L.marker([d.posicao.lat, d.posicao.lng], { icon: pino('entregador', '#101828', (d.entregador ?? 'E').charAt(0)), zIndexOffset: 1000 }).addTo(mapa);
         if (d.destino) mapa.fitBounds(L.latLngBounds([[d.posicao.lat, d.posicao.lng], [d.destino.lat, d.destino.lng]]).pad(0.3), { animate: false, maxZoom: 16 });
         else mapa.setView([d.posicao.lat, d.posicao.lng]);
       }

@@ -25,6 +25,17 @@ Mesmo molde do Bistroo: Node puro (sem framework), Postgres, telas em HTML e Jav
 6. **Ano seguinte.** A lista nova entra só com nome e documento (CRM); quem já está no cadastro recebe o
    endereço conhecido, e só os novos ficam sem local.
 
+## Aplicativo do entregador
+
+Cada entregador tem um endereço fixo, só dele (`/m/<código>`), gerado no painel em Rotas → Entregadores →
+"Aplicativo". Abre no celular sem senha, pode ser instalado (no Android o navegador oferece; no iPhone é pelo menu
+Compartilhar → "Adicionar à Tela de Início") e mostra as rotas liberadas para ele. A rota nova aparece sozinha
+quando é liberada, sem ninguém mandar link. "Trocar link" derruba o aplicativo já instalado; tirar o entregador da
+lista também. O link avulso de uma rota (`/e/<código>`) continua existindo para quem não tem o aplicativo.
+
+Para ver funcionando sem tocar nos dados de verdade: `npm run demo` monta a conta "demo" (nomes fictícios, uma rota
+de hoje liberada) e mostra a senha do painel e o endereço do aplicativo.
+
 ## Horário e acompanhamento do dia
 
 - **Horário de recebimento.** Cada local pode ter até dois períodos (manhã e tarde, com o almoço fechado no meio).

@@ -135,7 +135,7 @@ try {
   await ate("document.querySelector('.parada')", 'detalhe da rota');
   await espera(1500);
   await foto('09-rota');
-  await js('window.scrollTo(0, 700)');
+  await js("document.querySelector('.coluna').scrollTo(0, 620)");
   await foto('10-rota-paradas');
 
   await ir(`/rotas/${rota.id}/imprimir`);
@@ -156,7 +156,7 @@ try {
   await foto('15-entregador-depois');
 
   // ── parada com vários destinatários: um registro para todos ──
-  await clicarTexto('.parada.proxima button', 'Registrar todas');
+  await clicarTexto('.acao-fixa button', 'Registrar todas');
   await ate("document.querySelector('.folha details.nomes')", 'folha de registro da parada inteira');
   await foto('24-entregador-todas');
   await js("document.querySelector('.folha details.nomes').open = true; document.querySelector('.folha details.nomes input[type=checkbox]').click()");
@@ -167,7 +167,7 @@ try {
   // ── ao vivo: localização do entregador ──
   await cmd('Browser.grantPermissions', { permissions: ['geolocation'], origin: B });
   await cmd('Emulation.setGeolocationOverride', { latitude: -23.5712, longitude: -46.6481, accuracy: 9 });
-  await clicarTexto('button', 'Compartilhar localização');
+  await js("document.querySelector('.loc .chave').click()");
   await ate("document.body.textContent.includes('Localização ligada')", 'localização ligada no celular');
   await foto('17-entregador-localizacao');
   for (let i = 0; i < 30 && !(await chamar(`/api/rotas/${rota.id}`)).posicao; i++) await espera(200);
@@ -189,7 +189,7 @@ try {
 
   // ── as que sobraram na parada, de uma vez, sem sinal: ficam guardadas juntas e vão quando o sinal volta ──
   await cmd('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-  await clicarTexto('.parada.proxima button', 'Registrar todas');
+  await clicarTexto('.acao-fixa button', 'Registrar todas');
   await ate("document.querySelector('.folha details.nomes')", 'folha da parada inteira sem sinal');
   await js("document.querySelector('.folha input[placeholder^=Nome]').value = 'Portaria, Sr. José'; document.querySelector('.folha .botao-grande').click()");
   await ate("document.body.textContent.includes('2 registros guardados')", 'os dois registros da parada guardados sem sinal');
@@ -204,9 +204,20 @@ try {
   await clicarExato('.parada.proxima button', 'Deixar para depois');
   await ate(`document.querySelector('.parada.proxima h2').textContent !== ${JSON.stringify(daVez)}`, 'outra parada assumir a vez depois de adiar');
   await ate("document.body.textContent.includes('Deixada para depois.')", 'marca de parada deixada para depois');
-  await js('window.scrollTo(0, 500)');
+  await js("document.querySelector('.parada.compacta:last-of-type header').scrollIntoView({ block: 'center' })");
   await foto('27-entregador-adiada');
   await js('window.scrollTo(0, 0)');
+
+  // ── aplicativo do entregador: o link fixo dele, com as rotas liberadas ──
+  const { link: linkApp } = await chamar(`/api/entregadores/${entregador.id}/link`, 'POST', {});
+  await cmd('Page.navigate', { url: linkApp }); await espera(900);
+  await ate("document.querySelector('.rota-card.ativa')", 'rota liberada na tela inicial do aplicativo');
+  await foto('28-aplicativo');
+  await js("document.querySelector('.rota-card.ativa').click()");
+  await ate("document.querySelector('.parada.proxima') && !document.querySelector('#volta').hidden", 'rota aberta pelo aplicativo, com a volta para a lista');
+  await foto('29-aplicativo-rota');
+  const manifestoApp = await (await fetch(`${linkApp}/manifesto.webmanifest`)).json();
+  if (manifestoApp.start_url !== new URL(linkApp).pathname) erros.push('manifesto do aplicativo do entregador fora do esperado');
   const emLote = (await chamar(`/api/operacoes/${op.id}/entregas?estado=entregue`)).filter((e) => e.recebido_por === 'Portaria, Sr. José');
   if (emLote.length !== 2) erros.push(`registro em lote: esperava 2 entregues à portaria, vieram ${emLote.length}`);
   else if (!(await chamar(`/api/entregas/${emLote[0].id}`)).eventos[0].detalhe.posicao) erros.push('o registro em lote não levou a posição do celular');

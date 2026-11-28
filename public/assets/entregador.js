@@ -1,6 +1,6 @@
 // Página do entregador: abre pelo link, no celular, sem senha. Mostra as paradas em ordem, registra o que
 // aconteceu em cada entrega, manda a posição para a central (se ele ligar) e guarda o registro quando falta sinal.
-import { api, el, recado, agir, dataBR, plural, linkMapa, linkWaze, linksGoogle, tempoTexto, horaMin, horariosTexto, DESFECHOS } from '/assets/comum.js';
+import { api, el, recado, agir, dataBR, plural, linkMapa, linkWaze, linksGoogle, tempoTexto, horaMin, horariosTexto, icone, DESFECHOS } from '/assets/comum.js';
 
 const codigo = location.pathname.split('/e/')[1];
 const tela = document.getElementById('tela');
@@ -11,14 +11,16 @@ let rota;
 // A página pode ser instalada como atalho na tela inicial (abre em tela cheia, direto nesta rota) e, com o
 // service worker, abre mesmo sem sinal. Nada disso é obrigatório: no navegador comum funciona igual.
 document.getElementById('manifesto').href = `/e/${codigo}/manifesto.webmanifest`;
+const doApp = /^g\.([\w-]+)\.\d+$/.exec(codigo)?.[1];
+if (doApp) { const v = document.getElementById('volta'); v.href = `/m/${doApp}`; v.replaceChildren(icone('volta'), 'Minhas rotas'); v.hidden = false; }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* sem service worker: só não abre offline */ });
 let convite = null;
 const caixaInstalar = el('div');
 addEventListener('beforeinstallprompt', (ev) => {
   ev.preventDefault();
   convite = ev;
-  caixaInstalar.replaceChildren(el('div.cartao.entre', el('p.suave.pequeno', 'Deixe a rota na tela inicial do celular, como um aplicativo.'),
-    el('button', { onclick: async () => { convite.prompt(); await convite.userChoice; convite = null; caixaInstalar.replaceChildren(); } }, 'Instalar')));
+  caixaInstalar.replaceChildren(el('div.cartao.entre', el('p.suave.pequeno', { style: 'flex:1;min-width:160px' }, doApp ? 'Deixe o Despacho na tela inicial do celular.' : 'Deixe a rota na tela inicial do celular, como um aplicativo.'),
+    el('button', { onclick: async () => { convite.prompt(); await convite.userChoice; convite = null; caixaInstalar.replaceChildren(); } }, icone('celular'), 'Instalar')));
 });
 addEventListener('appinstalled', () => caixaInstalar.replaceChildren());
 
@@ -110,59 +112,74 @@ function desenhar() {
   const faltam = rota.paradas.filter(paradaAberta);
   const leva = linksGoogle(faltam.filter((p) => p.lat != null || p.endereco))[0];
   const gavetaFeitas = concluidas.length && !fim ? el('details.feitas', { open: feitasAbertas, ontoggle: (ev) => { feitasAbertas = ev.target.open; } },
-    el('summary', plural(concluidas.length, 'parada concluída', 'paradas concluídas')), el('div.pilha', concluidas.map(([p, i]) => cartaoParada(p, i, false)))) : null;
+    el('summary', plural(concluidas.length, 'parada concluída', 'paradas concluídas')), el('div.pilha', concluidas.map(([p, i]) => cartaoParada(p, i, 'feita')))) : null;
+  // a ação da parada da vez fica presa embaixo: registrar todas as entregas dela, ou a única que falta
+  const daVez = fim ? [] : rota.paradas[proxima].entregas.filter((e) => e.estado === 'em_rota');
   tela.replaceChildren(el('div.pilha',
     naFila ? el('p.aviso', `${plural(naFila, 'registro guardado', 'registros guardados')} no celular, esperando sinal para enviar. Pode continuar a rota.`) : null,
     fim && !naFila ? el('p.aviso.ok', 'Rota concluída. Todas as entregas foram registradas.') : null,
     !fim ? caixaLocalizacao : null,
-    !fim ? el('p.rotulo', 'Próxima parada') : null,
-    !fim ? cartaoParada(rota.paradas[proxima], proxima, true) : null,
-    depois.length ? el('div.entre', { style: 'margin-top:6px' },
+    !fim ? el('p.rotulo', { style: 'margin-top:6px' }, 'Próxima parada') : null,
+    !fim ? cartaoParada(rota.paradas[proxima], proxima, 'vez') : null,
+    depois.length ? el('div.entre', { style: 'margin-top:10px' },
       el('p.rotulo', `Depois · ${[plural(depois.length, 'parada', 'paradas'), feitas === 0 && rota.km ? `${String(rota.km).replace('.', ',')} km` : null, feitas === 0 && rota.minutos ? `${tempoTexto(rota.minutos * 60)} dirigindo` : null].filter(Boolean).join(' · ')}`),
-      leva && leva.ate > 1 ? el('a.pequeno', { href: leva.url, target: '_blank', rel: 'noopener' }, `Ver as próximas ${leva.ate} no Google Maps`) : null) : null,
-    depois.map(([p, i]) => cartaoParada(p, i, false)),
+      leva && leva.ate > 1 ? el('a.pequeno', { href: leva.url, target: '_blank', rel: 'noopener' }, `Ver as próximas ${leva.ate} no mapa`) : null) : null,
+    depois.map(([p, i]) => cartaoParada(p, i, 'depois')),
     gavetaFeitas,
-    fim ? concluidas.map(([p, i]) => cartaoParada(p, i, false)) : null,
-    caixaInstalar));
+    fim ? concluidas.map(([p, i]) => cartaoParada(p, i, 'feita')) : null,
+    caixaInstalar),
+    daVez.length ? el('div.acao-fixa', el('div', el('button.principal.botao-grande', { onclick: () => abrirFolha(daVez, rota.paradas[proxima]) },
+      icone('certo'), daVez.length > 1 ? `Registrar todas (${daVez.length})` : 'Registrar entrega'))) : null);
 }
 
-/** Uma parada: onde é, como chegar, quem recebe ali e o registro (um por um, ou todos de uma vez). */
-function cartaoParada(p, i, destaque) {
+const expandidas = new Set(); // paradas seguintes que o entregador abriu para ver (continuam abertas a cada atualização)
+
+/**
+ * Uma parada. `modo`: 'vez' (a da vez: tudo à mostra, com o caminho em destaque), 'depois' (recolhida: toca para
+ * ver quem recebe e registrar) ou 'feita'.
+ */
+function cartaoParada(p, i, modo) {
   const abertas = p.entregas.filter((e) => e.estado === 'em_rota');
-  const aberta = abertas.length > 0;
-  return el('section.parada' + (aberta ? '' : '.feita') + (destaque ? '.proxima' : ''), { id: `parada-${i}` },
-    el('header', el('span.ordem', i + 1),
+  const vez = modo === 'vez', recolhida = modo === 'depois' && !expandidas.has(p.local_id);
+  const chips = [
+    p.chegada_min != null && modo !== 'feita' ? el('span.etiqueta.marca', `Chegada ${horaMin(p.chegada_min)}`) : null,
+    p.horarios?.length && modo !== 'feita' ? el('span.etiqueta', `Recebe ${horariosTexto(p.horarios)}`) : null,
+    modo === 'depois' ? el('span.etiqueta', plural(abertas.length, 'entrega', 'entregas')) : null,
+    p.adiada && modo !== 'feita' ? el('span.etiqueta.alerta', 'Deixada para depois.') : null,
+    p.fora_do_horario && modo !== 'feita' ? el('span.etiqueta.erro', 'Chega com o local fechado') : null,
+    p.espera_s >= 120 && modo !== 'feita' ? el('span.etiqueta.alerta', `Chega ${tempoTexto(p.espera_s)} antes de abrir`) : null,
+  ].filter(Boolean);
+  const alternar = () => { if (expandidas.has(p.local_id)) expandidas.delete(p.local_id); else expandidas.add(p.local_id); desenhar(); };
+  return el('section.parada' + (modo === 'feita' ? '.feita' : '') + (vez ? '.proxima' : '') + (modo === 'depois' ? '.compacta' + (recolhida ? '' : '.aberta') : ''), { id: `parada-${i}` },
+    el('header', modo === 'depois' ? { onclick: alternar, role: 'button', 'aria-expanded': String(!recolhida) } : {}, el('span.ordem', i + 1),
       el('div', { style: 'flex:1;min-width:0' }, el('h2', p.nome),
         el('p.suave.pequeno', [p.endereco, p.cidade].filter(Boolean).join(' · ') || null),
-        p.observacao ? el('p.pequeno', { style: 'margin-top:4px' }, p.observacao) : null,
-        p.ponto_aproximado && aberta ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, 'Local sem ponto exato no mapa: confira o endereço ao chegar.') : null,
-        aberta && (p.chegada_min != null || p.horarios?.length) ? el('p.suave.pequeno', { style: 'margin-top:4px' },
-          [p.chegada_min != null ? `Chegada prevista ${horaMin(p.chegada_min)}` : null, p.horarios?.length ? `recebe ${horariosTexto(p.horarios)}` : null].filter(Boolean).join(' · ')) : null,
-        aberta && p.fora_do_horario ? el('p.pequeno', { style: 'margin-top:4px;color:var(--erro)' }, 'Pela previsão, você chega com o local já fechado. Avise a central.') : null,
-        aberta && p.espera_s >= 120 ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, `Pela previsão, você chega ${tempoTexto(p.espera_s)} antes de abrir.`) : null,
-        aberta && p.adiada ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, 'Deixada para depois.') : null,
-        aberta ? el('div.linha', { style: 'margin-top:10px;gap:8px' },
-          el('a.botao' + (destaque ? '.principal' : ''), { href: linkMapa(p), target: '_blank', rel: 'noopener' }, destaque ? 'Navegar' : 'Abrir no mapa'),
-          el('a.botao', { href: linkWaze(p), target: '_blank', rel: 'noopener' }, 'Waze'),
-          // chegou e não dá para entregar agora (fechado, quem recebe saiu): a parada vai para o fim desta rota
-          destaque && !p.adiada && rota.paradas.some((x) => x !== p && !x.adiada && paradaAberta(x)) ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
-            if (!confirm(`Deixar "${p.nome}" para o fim da rota?`)) return;
-            await api(`/api/e/${codigo}/paradas/${p.local_id}/adiar`, { metodo: 'POST' });
-            recado('Parada deixada para depois. A ordem foi refeita.');
-            await carregar();
-            scrollTo({ top: 0 });
-          }) }, 'Deixar para depois') : null) : null)),
-    // vários destinatários na mesma parada: um registro só para todos (quem recebe costuma ser a mesma pessoa)
-    abertas.length > 1 ? el('div.todas', el('button.botao-grande' + (destaque ? '.principal' : ''), { onclick: () => abrirFolha(abertas, p) }, `Registrar todas (${abertas.length})`)) : null,
-    p.entregas.map((e) => el('div.entrega',
+        p.observacao && !recolhida ? el('p.pequeno', { style: 'margin-top:4px' }, p.observacao) : null,
+        p.ponto_aproximado && vez ? el('p.pequeno', { style: 'margin-top:4px;color:var(--alerta)' }, 'Local sem ponto exato no mapa: confira o endereço ao chegar.') : null,
+        chips.length ? el('div.chips', chips) : null),
+      modo === 'depois' ? el('span.seta', icone('seta')) : null),
+    recolhida || modo === 'feita' ? null : el('div.caminho',
+      el('a.botao' + (vez ? '.principal.botao-grande.cheio' : ''), { href: linkMapa(p), target: '_blank', rel: 'noopener' }, vez ? icone('navegar') : null, vez ? 'Navegar' : 'Abrir no mapa'),
+      el('a.botao', { href: linkWaze(p), target: '_blank', rel: 'noopener' }, 'Waze'),
+      // chegou e não dá para entregar agora (fechado, quem recebe saiu): a parada vai para o fim desta rota
+      vez && !p.adiada && rota.paradas.some((x) => x !== p && !x.adiada && paradaAberta(x)) ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        if (!confirm(`Deixar "${p.nome}" para o fim da rota?`)) return;
+        await api(`/api/e/${codigo}/paradas/${p.local_id}/adiar`, { metodo: 'POST' });
+        recado('Parada deixada para depois. A ordem foi refeita.');
+        await carregar();
+        scrollTo({ top: 0 });
+      }) }, 'Deixar para depois') : null),
+    // nas paradas seguintes, o registro de todas de uma vez fica dentro do cartão (na da vez, ele está preso embaixo)
+    modo === 'depois' && !recolhida && abertas.length > 1 ? el('div.todas', el('button.botao-grande', { onclick: () => abrirFolha(abertas, p) }, `Registrar todas (${abertas.length})`)) : null,
+    recolhida ? null : p.entregas.map((e) => el('div.entrega',
       el('div.corpo', el('div', { style: 'font-weight:600' }, e.nome),
         el('div.suave.pequeno', [e.complemento, e.quantidade > 1 ? `${e.quantidade} volumes` : null, e.descricao].filter(Boolean).join(' · ') || null),
         e.estado === 'entregue' ? el('div.pequeno', { style: 'color:var(--ok)' }, `Entregue a ${e.recebido_por}`) : null,
         e.estado === 'falhou' ? el('div.pequeno', { style: 'color:var(--erro)' }, DESFECHOS[e.desfecho]) : null,
         e.aguardando ? el('div.pequeno', { style: 'color:var(--alerta)' }, 'Guardado no celular, esperando sinal') : null),
-      e.estado === 'em_rota' && e.telefone ? el('a.botao', { href: `tel:${e.telefone.replace(/[^\d+]/g, '')}`, 'aria-label': `Ligar para ${e.nome}` }, 'Ligar') : null,
-      e.estado === 'em_rota' ? el('button' + (abertas.length > 1 ? '' : '.principal'), { onclick: () => abrirFolha([e], p) }, 'Registrar') : null)),
-    p.tentativas.map((t) => el('div.entrega', el('div.corpo', el('div.suave', t.nome), el('div.pequeno', { style: 'color:var(--alerta)' }, DESFECHOS[t.desfecho])))));
+      e.estado === 'em_rota' && e.telefone ? el('a.botao', { href: `tel:${e.telefone.replace(/[^\d+]/g, '')}`, 'aria-label': `Ligar para ${e.nome}` }, icone('telefone')) : null,
+      e.estado === 'em_rota' ? el('button', { onclick: () => abrirFolha([e], p) }, 'Registrar') : null)),
+    recolhida ? null : p.tentativas.map((t) => el('div.entrega', el('div.corpo', el('div.suave', t.nome), el('div.pequeno', { style: 'color:var(--alerta)' }, DESFECHOS[t.desfecho])))));
 }
 
 // ── localização ─────────────────────────────────────────────────────────────
@@ -170,24 +187,25 @@ function cartaoParada(p, i, destaque) {
 // Para quando ele desliga ou quando a rota termina. O navegador só manda com esta página aberta e a tela acesa,
 // por isso a página pede ao celular para não apagar a tela enquanto a localização está ligada.
 const CHAVE_LOC = `despacho.loc.${codigo}`;
-const caixaLocalizacao = el('div.cartao.pilha');
+const caixaLocalizacao = el('div.loc');
 let vigia = null, ultimoEnvio = 0, trava = null, estadoLoc = 'desligada', ultimaPos = null;
 /** Onde o celular está agora, para acompanhar o registro da entrega. Vazio se a localização está desligada. */
 const posicaoAgora = () => (vigia != null && ultimaPos && Date.now() - ultimaPos.em < 120_000 ? { lat: ultimaPos.lat, lng: ultimaPos.lng, precisao: ultimaPos.precisao } : {});
 function desenharLocalizacao() {
-  const textos = {
-    desligada: ['A central pode acompanhar onde você está enquanto a rota estiver aberta.', 'Compartilhar localização'],
-    ligando: ['Procurando sua posição...', 'Parar de compartilhar'],
-    ligada: ['Localização ligada. Deixe esta página aberta: com a tela apagada o celular para de enviar.', 'Parar de compartilhar'],
-    negada: ['O celular não deixou usar a localização. Libere a permissão do navegador para este site e tente de novo.', 'Tentar de novo'],
-    sem_sinal: ['Não foi possível obter a posição agora (sem GPS ou sem sinal). O celular continua tentando.', 'Parar de compartilhar'],
-    sem_suporte: ['Este navegador não informa a localização.', null],
-    insegura: ['A localização só funciona quando o sistema é aberto por um endereço seguro (https).', null],
+  const [titulo, detalhe, temChave] = {
+    desligada: ['Localização desligada', 'Ligue para a central acompanhar a rota.', true],
+    ligando: ['Procurando sua posição...', 'Pode levar alguns segundos.', true],
+    ligada: ['Localização ligada', 'Deixe esta tela aberta: com a tela apagada o celular para de enviar.', true],
+    negada: ['Localização bloqueada', 'Libere a permissão do navegador para este site e ligue de novo.', true],
+    sem_sinal: ['Sem GPS ou sem sinal', 'O celular continua tentando.', true],
+    sem_suporte: ['Localização indisponível', 'Este navegador não informa a localização.', false],
+    insegura: ['Localização indisponível', 'Só funciona quando o sistema é aberto por um endereço seguro (https).', false],
   }[estadoLoc];
-  const ligar = ['desligada', 'negada'].includes(estadoLoc);
+  const ligado = vigia != null;
+  caixaLocalizacao.className = 'loc' + (estadoLoc === 'ligada' ? ' ligada' : '');
   caixaLocalizacao.replaceChildren(
-    el('div.entre', el('p.pequeno' + (estadoLoc === 'ligada' ? '' : '.suave'), { style: estadoLoc === 'ligada' ? 'color:var(--ok)' : '' }, textos[0]),
-      textos[1] ? el('button' + (ligar ? '.principal' : ''), { onclick: () => (ligar ? ligarLocalizacao() : desligarLocalizacao(true)) }, textos[1]) : null));
+    el('div.corpo', el('div.titulo', titulo), el('div.suave.pequeno', detalhe)),
+    temChave ? el('button.chave', { role: 'switch', 'aria-checked': String(ligado), 'aria-label': 'Compartilhar localização', onclick: () => (ligado ? desligarLocalizacao(true) : ligarLocalizacao()) }) : null);
 }
 async function segurarTela() {
   try { trava = await navigator.wakeLock?.request('screen'); } catch { /* o celular não deixou: segue sem */ }

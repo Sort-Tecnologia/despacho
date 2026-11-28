@@ -808,6 +808,17 @@ export async function distribuirEntregadores(q, operacaoId) {
   return { atribuidas };
 }
 
+/** As rotas que o entregador vê no aplicativo: as que estão na rua com ele e as que ele concluiu nos últimos dias. */
+export async function rotasDoEntregador(q, entregadorId) {
+  return q(
+    `SELECT r.id, r.nome, r.dia, r.estado, r.saida_min, o.nome AS operacao,
+            (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
+            count(e.id) AS entregas, count(e.id) FILTER (WHERE e.estado = 'em_rota') AS faltam
+       FROM rotas r JOIN operacoes o ON o.id = r.operacao_id LEFT JOIN entregas e ON e.rota_id = r.id
+      WHERE r.entregador_id = $1 AND (r.estado = 'liberada' OR (r.estado = 'concluida' AND r.dia >= current_date - 2))
+      GROUP BY r.id, o.nome ORDER BY (r.estado = 'liberada') DESC, r.dia, r.id`, [entregadorId]);
+}
+
 // ── Resultados ──────────────────────────────────────────────────────────────
 
 /** O que aconteceu na operação: quanto foi entregue, por que não foi, e o previsto contra o real de cada rota. */
