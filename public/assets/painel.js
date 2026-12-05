@@ -62,6 +62,30 @@ function telaSemOperacao() {
 }
 
 // ── Início ──────────────────────────────────────────────────────────────────
+// O painel também se instala no celular (abre em tela cheia, com ícone "Central"). No Android e no computador o
+// navegador oferece a instalação e o cartão mostra o botão; no iPhone não há convite, então o cartão ensina o
+// caminho. Já instalado, o cartão some.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* sem service worker: só não instala em alguns navegadores */ });
+const painelInstalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let conviteInstalar = null;
+addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); conviteInstalar = ev; if (E.aba === 'inicio') desenhar(); });
+addEventListener('appinstalled', () => { conviteInstalar = null; if (E.aba === 'inicio') desenhar(); });
+function cartaoInstalar() {
+  if (painelInstalado() || localStorage.getItem('despacho.instalar.fechado')) return null;
+  const celular = matchMedia('(pointer: coarse)').matches;
+  const iphone = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const fechar = el('button.liso.suave.pequeno', { onclick: (ev) => { localStorage.setItem('despacho.instalar.fechado', '1'); ev.currentTarget.closest('.cartao').remove(); } }, 'Agora não');
+  const texto = conviteInstalar ? 'O painel fica na tela inicial com o nome "Central" e abre direto, sem barra do navegador.'
+    : iphone ? 'No Safari, toque em Compartilhar (o quadrado com a seta para cima) e depois em "Adicionar à Tela de Início".'
+    : celular ? 'No menu do navegador (os três pontinhos), toque em "Instalar aplicativo" ou "Adicionar à tela inicial".'
+    : `Abra ${location.origin} no navegador do celular, entre com a conta e use "Instalar" ou "Adicionar à tela inicial".`;
+  return el('div.cartao.pilha', { style: 'margin-top:8px' },
+    el('div.entre', el('h3', 'Painel no celular'), fechar),
+    el('p.suave.pequeno', texto),
+    conviteInstalar ? el('div', el('button.principal', { onclick: async () => { conviteInstalar.prompt(); await conviteInstalar.userChoice; conviteInstalar = null; desenhar(); } }, icone('celular'), 'Instalar painel')) : null,
+    el('p.suave.pequeno', 'Quem também entrega usa o aplicativo de entregador (Rotas → Entregadores → Aplicativo), que se instala separado, com o nome "Entregas".'));
+}
+
 async function telaInicio() {
   const r = await api(`/api/operacoes/${E.op}/resumo`);
   const n = r.entregas, validas = n.total - n.canceladas;
@@ -90,6 +114,7 @@ async function telaInicio() {
     passo(r.locais.sem_ponto, r.locais.sem_ponto === 1 ? 'local sem ponto no mapa' : 'locais sem ponto no mapa', () => irPara('locais', { filtroLocais: 'sem_ponto' }), 'Marcar'),
     passo(n.prontas, n.prontas === 1 ? 'entrega pronta para sair' : 'entregas prontas para sair', () => irPara('rotas', { nova: true }), 'Montar rotas'),
     n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null,
+    cartaoInstalar(),
     r.rotas.total || n.entregues || n.falharam || n.com_tentativa ? el('div', { style: 'margin-top:18px;text-align:right' }, el('button.liso.suave', { onclick: () => gavetaRecomecar(r.operacao) }, 'Recomeçar esta operação...')) : null));
 }
 
@@ -211,8 +236,11 @@ const botaoPlanilha = () => el('a.botao', { href: `/api/operacoes/${E.op}/planil
 function itemEntrega(e) {
   const [texto, cor] = situacao(e);
   return el('button.item', { onclick: () => gavetaEntrega(e.id) },
-    el('div.corpo', el('div.titulo', e.nome), el('div.sub', [e.local_nome ?? 'Sem local', e.complemento].filter(Boolean).join(' · '))),
-    el('span.etiqueta' + (cor ? '.' + cor : ''), texto));
+    el('div.corpo', el('div.titulo', e.nome), el('div.sub', [e.local_nome ?? 'Sem local', e.complemento].filter(Boolean).join(' · ')),
+      // o que o entregador anotou na rua (para onde mudou, onde entregou) aparece na própria lista
+      e.observacao && e.desfecho && e.desfecho !== 'entregue' ? el('div.sub', { style: 'color:var(--alerta)' }, `${DESFECHOS[e.desfecho]}: ${e.observacao}`) : null,
+      e.estado === 'entregue' && /Entregue em:/.test(e.observacao) ? el('div.sub', { style: 'color:var(--ok)' }, e.observacao) : null),
+    el('span.etiqueta' + (cor ? '.' + cor : ''), e.estado === 'pendente' && e.desfecho === 'mudou_endereco' ? 'Mudou de endereço' : texto));
 }
 
 async function gavetaEntrega(id) {

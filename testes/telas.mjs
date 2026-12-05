@@ -171,9 +171,11 @@ try {
   if ((await js("document.querySelector('.folha input[placeholder^=Nome]').value")) !== 'Recepção, ') erros.push('o atalho "Recepção" não preencheu quem recebeu');
   await foto('13-entregador-registrar');
   await clicarTexto('.opcoes button', 'Mudou de endereço');
+  await js("document.querySelector('.folha input[placeholder^=\"Ex.: agora\"]').value = 'Clínica Nova, Rua A, 10'");
   await foto('14-entregador-mudou');
   await js("document.querySelector('.folha .botao-grande').click()");
   await ate("!document.querySelector('.folha')", 'folha fechar depois de registrar');
+  if (!(await chamar(`/api/operacoes/${op.id}/entregas?pendencia=sem_local`)).some((x) => x.desfecho === 'mudou_endereco' && x.observacao.includes('Novo endereço: Clínica Nova'))) erros.push('o novo endereço anotado pelo entregador não chegou ao painel');
   await foto('15-entregador-depois');
 
   // ── parada com vários destinatários: um registro para todos ──
@@ -314,7 +316,7 @@ try {
   // aplicativo instalável: manifesto da rota e service worker respondem
   const manifesto = await (await fetch(`${B}/e/${codigo}/manifesto.webmanifest`)).json();
   if (manifesto.start_url !== `/e/${codigo}` || manifesto.icons.length !== 2) erros.push('manifesto do aplicativo fora do esperado');
-  for (const arq of ['/sw.js', '/assets/icone-192.png', '/assets/icone-512.png']) if (!(await fetch(B + arq)).ok) erros.push(`não respondeu: ${arq}`);
+  for (const arq of ['/sw.js', '/manifesto.webmanifest', '/assets/icone-192.png', '/assets/icone-512.png']) if (!(await fetch(B + arq)).ok) erros.push(`não respondeu: ${arq}`);
 
   await tela(390, 800, true);
   await ir('/');

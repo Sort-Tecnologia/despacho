@@ -262,6 +262,13 @@ function abrirFolha(lista, parada) {
   let escolhido = 'entregue', foto = '';
   const recebido = el('input', { placeholder: 'Nome de quem recebeu', autocomplete: 'off' });
   const obs = el('input', { placeholder: 'Observação (opcional)', autocomplete: 'off' });
+  // Mudou de lugar: o que a recepção disse sobre o novo endereço vai junto do registro e aparece no painel, na
+  // entrega que voltou para "sem local". Entregue em outro lugar: o entregador foi até o novo endereço e entregou.
+  const novoLugar = el('input', { placeholder: 'Ex.: agora atende na Clínica X, Rua Y, 123', autocomplete: 'off' });
+  const blocoMudou = el('div.campo', el('label', 'Para onde mudou'), novoLugar);
+  const outroLugar = el('input', { placeholder: 'Onde entregou (nome do local ou endereço)', autocomplete: 'off' });
+  const campoOutro = el('div.campo', { hidden: true }, el('label', 'Entregue em'), outroLugar);
+  const botaoOutro = el('button.liso.pequeno', { onclick: () => { campoOutro.hidden = !campoOutro.hidden; botaoOutro.textContent = campoOutro.hidden ? 'Entreguei em outro endereço' : 'Entreguei no endereço da rota'; if (!campoOutro.hidden) outroLugar.focus(); else outroLugar.value = ''; } }, 'Entreguei em outro endereço');
   const previa = el('div');
   const entradaFoto = el('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
   entradaFoto.addEventListener('change', () => agir(null, async () => {
@@ -279,13 +286,14 @@ function abrirFolha(lista, parada) {
         jaReceberam.map((n) => el('button', { onclick: () => { recebido.value = n; } }, n)),
         varias ? null : el('button', { onclick: () => { recebido.value = lista[0].nome; } }, 'O próprio destinatário'),
         ['Recepção', 'Secretária', 'Portaria'].map(papel))),
+    varias ? null : el('div', { style: 'margin:-4px 0 10px' }, botaoOutro), varias ? null : campoOutro,
     el('div.campo', el('button', { onclick: () => entradaFoto.click() }, varias ? 'Tirar foto (opcional, vale para todas)' : 'Tirar foto (opcional)'), entradaFoto, previa));
   const dica = el('p.suave.pequeno', { style: 'margin-bottom:12px' });
   const volta = varias ? 'As entregas voltam para a fila e entram numa próxima rota, no mesmo local.' : 'A entrega volta para a fila e entra numa próxima rota, no mesmo local.';
   const DICAS = {
     ausente: volta,
     local_fechado: volta,
-    mudou_endereco: 'Este endereço fica marcado como antigo. Se souber o novo, escreva na observação.',
+    mudou_endereco: 'Este endereço fica marcado como antigo e a entrega volta para a central definir o novo local.',
     nao_atende_mais: 'Use quando a pessoa se aposentou ou deixou de atender. Ela sai das próximas listas.',
     recusou: 'A entrega é encerrada sem sucesso.',
   };
@@ -297,6 +305,7 @@ function abrirFolha(lista, parada) {
     escolhido = v;
     botoes.forEach((b, i) => b.setAttribute('aria-pressed', String(opcoes[i][0] === v)));
     blocoEntregue.hidden = v !== 'entregue';
+    blocoMudou.hidden = v !== 'mudou_endereco';
     dica.textContent = DICAS[v] ?? '';
     dica.hidden = v === 'entregue';
   }
@@ -304,7 +313,12 @@ function abrirFolha(lista, parada) {
     const ids = lista.filter((e) => marcadas.has(e.id)).map((e) => e.id);
     if (!ids.length) throw new Error('Marque pelo menos uma entrega.');
     if (escolhido === 'entregue' && !recebido.value.replace(/[\s,]/g, '')) { recebido.focus(); throw new Error('Informe quem recebeu.'); }
-    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao: obs.value.trim(), foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
+    if (escolhido === 'mudou_endereco' && !novoLugar.value.trim() && !confirm('Registrar sem dizer para onde mudou? A central vai ter de descobrir o novo endereço.')) { novoLugar.focus(); return; }
+    const observacao = [
+      escolhido === 'mudou_endereco' && novoLugar.value.trim() ? `Novo endereço: ${novoLugar.value.trim()}` : null,
+      escolhido === 'entregue' && !campoOutro.hidden && outroLugar.value.trim() ? `Entregue em: ${outroLugar.value.trim()}` : null,
+      obs.value.trim() || null].filter(Boolean).join(' · ');
+    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao, foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
     const uma = ids.length === 1 ? lista.find((e) => e.id === ids[0]) : null;
     try {
       const r = uma ? await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo })
@@ -342,7 +356,7 @@ function abrirFolha(lista, parada) {
       el('div.entre', { style: 'margin-bottom:4px' }, el('h2', varias ? parada.nome : lista[0].nome), el('button.liso', { onclick: fecharFolha }, 'Fechar')),
       varias ? nomes : el('p.suave.pequeno', { style: 'margin-bottom:14px' }, [parada.nome, lista[0].complemento].filter(Boolean).join(' · ')),
       el('div.opcoes', { style: 'margin-bottom:14px' }, botoes),
-      blocoEntregue, dica, el('div.campo', obs), confirmar));
+      blocoEntregue, dica, blocoMudou, el('div.campo', obs), confirmar));
   escolher('entregue');
 }
 

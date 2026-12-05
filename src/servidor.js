@@ -83,16 +83,19 @@ const CODIGO_APP = /^g\.([\w-]+)\.(\d+)$/;
 function manifesto(res, inicio, nome, curto) {
   res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
   res.end(JSON.stringify({
-    name: nome, short_name: curto, lang: 'pt-BR', display: 'standalone', orientation: 'portrait',
+    id: inicio, name: nome, short_name: curto, lang: 'pt-BR', display: 'standalone', orientation: 'portrait',
     start_url: inicio, scope: '/', background_color: '#ffffff', theme_color: '#ffffff',
     icons: [{ src: '/assets/icone-192.png', sizes: '192x192', type: 'image/png' }, { src: '/assets/icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
   }));
 }
-rota('GET', '/m/:codigo/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, `/m/${c.p.codigo}`, 'Despacho', 'Despacho'));
+// Painel da central instalado no celular de quem coordena. Nome diferente do aplicativo do entregador: quem
+// entrega e coordena (o caso da IMAGO) fica com os dois na tela inicial e precisa distinguir.
+rota('GET', '/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, '/', 'Despacho Central', 'Central'));
+rota('GET', '/m/:codigo/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, `/m/${c.p.codigo}`, 'Despacho Entregador', 'Entregas'));
 // rota aberta pelo link avulso: o atalho abre direto aquela rota; aberta pelo aplicativo, instala o aplicativo
 rota('GET', '/e/:codigo/manifesto.webmanifest', 'aberto', (c) => {
   const app = CODIGO_APP.exec(c.p.codigo);
-  if (app) manifesto(c.res, `/m/${app[1]}`, 'Despacho', 'Despacho');
+  if (app) manifesto(c.res, `/m/${app[1]}`, 'Despacho Entregador', 'Entregas');
   else manifesto(c.res, `/e/${c.p.codigo}`, 'Rota de entregas', 'Rota');
 });
 // saúde: para o painel de hospedagem saber se o serviço está de pé (inclui o banco)
