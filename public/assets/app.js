@@ -5,6 +5,8 @@ import { api, el, dataBR, plural, horaMin, icone } from '/assets/comum.js';
 const codigo = location.pathname.split('/m/')[1];
 const tela = document.getElementById('tela');
 const CHAVE = `despacho.app.${codigo}`;
+// lembra neste aparelho qual é o aplicativo do entregador: no APK, que sempre abre na tela de entrada, ela oferece voltar aqui
+try { localStorage.setItem('despacho.meu-app', codigo); } catch { /* sem espaço */ }
 let dados;
 
 document.getElementById('manifesto').href = `/m/${codigo}/manifesto.webmanifest`;

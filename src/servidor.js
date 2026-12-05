@@ -100,6 +100,14 @@ rota('GET', '/e/:codigo/manifesto.webmanifest', 'aberto', (c) => {
   if (app) manifesto(c.res, `/m/${app[1]}`, 'Despacho Entregador', 'Entregas');
   else manifesto(c.res, `/e/${c.p.codigo}`, 'Rota de entregas', 'Rota');
 });
+// Aplicativo Android (APK que abre o sistema por dentro): o Android só tira a barra de endereço se o site declarar
+// a impressão digital da chave que assinou o APK. DESPACHO_ANDROID_SHA256 aceita mais de uma, separadas por vírgula.
+rota('GET', '/.well-known/assetlinks.json', 'aberto', (c) => {
+  const digitais = String(process.env.DESPACHO_ANDROID_SHA256 ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const pacote = process.env.DESPACHO_ANDROID_PACOTE || 'br.tec.sort.despacho';
+  c.res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'max-age=300' });
+  c.res.end(JSON.stringify(digitais.length ? [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: pacote, sha256_cert_fingerprints: digitais } }] : []));
+});
 // saúde: para o painel de hospedagem saber se o serviço está de pé (inclui o banco)
 rota('GET', '/saude', 'aberto', async () => { await plataforma('SELECT 1'); return { ok: true }; });
 

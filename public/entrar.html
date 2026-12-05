@@ -28,6 +28,7 @@
     </div>
     <p class="aviso erro" id="erro" hidden></p>
     <button class="principal" id="botao">Entrar</button>
+    <a class="botao" id="minhas-rotas" hidden>Sou entregador: abrir minhas rotas</a>
   </form>
   <!-- primeiro acesso: a senha recebida é provisória e a pessoa escolhe a dela antes de abrir o painel -->
   <form class="entrar pilha" id="form-nova" method="post" onsubmit="return false" hidden>
@@ -51,6 +52,9 @@
     import { api } from '/assets/comum.js';
     const erro = document.getElementById('erro'), botao = document.getElementById('botao');
     document.getElementById('conta').value = localStorage.getItem('despacho.conta') ?? '';
+    // entregador que já abriu o link do aplicativo neste aparelho: um toque volta para as rotas dele, sem senha
+    const meuApp = localStorage.getItem('despacho.meu-app');
+    if (meuApp && /^[\w-]+$/.test(meuApp)) { const a = document.getElementById('minhas-rotas'); a.href = `/m/${meuApp}`; a.hidden = false; }
     document.getElementById('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       erro.hidden = true;
