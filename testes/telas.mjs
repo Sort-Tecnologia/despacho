@@ -344,6 +344,14 @@ try {
   await ir('/');
   await ate("document.querySelector('.passo')", 'início no celular');
   await foto('16-inicio-celular');
+  // celular em tema escuro, com o escurecimento automático do Chrome: o sistema continua branco
+  await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await cmd('Emulation.setAutoDarkModeOverride', { enabled: true });
+  await ir('/');
+  await ate("document.querySelector('.passo')", 'início no celular em tema escuro');
+  await foto('38-celular-tema-escuro');
+  await cmd('Emulation.setAutoDarkModeOverride', {});
+  await cmd('Emulation.setEmulatedMedia', { features: [] });
 
   // configurações: trocar a própria senha
   await js("document.querySelector('#menu-conta').click()");

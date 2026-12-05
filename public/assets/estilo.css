@@ -1,6 +1,9 @@
 /* Despacho: fundo branco, contornos finos, pouca coisa por tela. Uma cor de marca (índigo) para a ação e para o
    caminho no mapa; verde, âmbar e vermelho ficam só para situação. */
+html, body { background: #fff; }
 :root {
+  /* sempre claro: o celular em tema escuro não escurece o sistema (Chrome, Samsung, Safari) */
+  color-scheme: only light;
   --tinta: #101828;
   --tinta-2: #344054;
   --suave: #667085;
@@ -272,3 +275,4 @@ img.previa { max-width: 100%; max-height: 180px; border-radius: var(--raio); bor
   .resumo .grade > div { padding: 4px 10px; text-align: center; }
   .topo select { max-width: 150px; }
 }
+.topo-fim button { white-space: nowrap; }
