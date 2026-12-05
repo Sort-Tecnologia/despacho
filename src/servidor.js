@@ -16,7 +16,7 @@ const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
 const PORTA = Number(process.env.PORT || 3400);
 const PROXY = process.env.DESPACHO_PROXY === '1';
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
 
 // ── utilidades HTTP ─────────────────────────────────────────────────────────
 // Referrer só com a origem: o mapa (OpenStreetMap) pede um Referer válido, e o código do link do entregador,
@@ -71,6 +71,8 @@ const numero = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0)
 
 // páginas
 rota('GET', '/', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, lerSessao(cookies(c.req).sessao) ? 'painel.html' : 'entrar.html')));
+// aplicativo Android (APK gerado com o Bubblewrap a partir deste site; a chave fica fora do repositório)
+rota('GET', '/Despacho.apk', 'aberto', (c) => { c.res.setHeader('Content-Disposition', 'attachment; filename="Despacho.apk"'); return arquivo(c.res, path.join(PUBLICO, 'Despacho.apk')); });
 // link de instalação do painel (Android e iPhone): o que se manda para quem coordena
 rota('GET', '/instalar', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'instalar.html')));
 rota('GET', '/e/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'entregador.html')));

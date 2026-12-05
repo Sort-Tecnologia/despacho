@@ -32,17 +32,19 @@
     const instalado = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const lista = (itens) => '<ol style="margin:0;padding-left:20px;display:grid;gap:8px">' + itens.map((i) => `<li>${i}</li>`).join('') + '</ol>';
+    // Android: também há o APK (aplicativo de verdade, abre o mesmo sistema). O celular pede para liberar "fontes desconhecidas".
+    const apk = '<div class="cartao pilha" style="margin-top:6px"><h3>Ou baixe o aplicativo (APK)</h3><p class="suave pequeno">Ao abrir o arquivo, o Android pede para permitir a instalação deste navegador ou do gerenciador de arquivos. Permita e toque em Instalar.</p><a class="botao" href="/Despacho.apk" download>Baixar Despacho.apk</a></div>';
     let convite = null;
     function desenhar() {
       if (instalado) { passos.innerHTML = '<p class="aviso ok">Já está instalado neste aparelho.</p>'; return; }
       if (convite) {
-        passos.innerHTML = '<button class="principal botao-grande" id="instalar">Instalar o Despacho</button>';
+        passos.innerHTML = '<button class="principal botao-grande" id="instalar">Instalar o Despacho</button>' + (android ? apk : '');
         document.getElementById('instalar').onclick = async () => { convite.prompt(); const r = await convite.userChoice; convite = null; if (r.outcome === 'accepted') passos.innerHTML = '<p class="aviso ok">Instalado. Procure o ícone "Central" na tela inicial.</p>'; else desenhar(); };
         return;
       }
       if (iphone && !safari) passos.innerHTML = '<p class="aviso">No iPhone a instalação só funciona pelo <b>Safari</b>. Copie este endereço e abra no Safari:</p><p><b>' + location.href + '</b></p>';
       else if (iphone) passos.innerHTML = lista(['Toque em <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).', 'Role e toque em <b>Adicionar à Tela de Início</b>.', 'Toque em <b>Adicionar</b>. O ícone "Central" aparece na tela inicial.']);
-      else if (android) passos.innerHTML = lista(['Abra este link no <b>Chrome</b>.', 'Toque nos <b>três pontinhos</b> no canto de cima.', 'Toque em <b>Instalar aplicativo</b> (ou <b>Adicionar à tela inicial</b>).']);
+      else if (android) passos.innerHTML = lista(['Abra este link no <b>Chrome</b>.', 'Toque nos <b>três pontinhos</b> no canto de cima.', 'Toque em <b>Instalar aplicativo</b> (ou <b>Adicionar à tela inicial</b>).']) + apk;
       else passos.innerHTML = '<p>Abra este endereço no celular:</p><p><b>' + location.href + '</b></p><p class="suave pequeno">No computador também dá para instalar: no Chrome ou no Edge, use o ícone de instalar na barra de endereço.</p>';
     }
     addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); convite = ev; desenhar(); });
