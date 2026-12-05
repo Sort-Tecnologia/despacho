@@ -34,7 +34,7 @@ process.env.DESPACHO_GEOCODER_INTERVALO_MS = '700'; // devagar o bastante para a
 // ── conta de demonstração ───────────────────────────────────────────────────
 const dono = new pg.Client({ connectionString: URL_DONO });
 await dono.connect();
-await dono.query('INSERT INTO despacho.contas (slug, nome, senha_hash) VALUES ($1, $2, $3)', [CONTA, 'Clínica Exemplo', hashSenha(SENHA)]);
+await dono.query('INSERT INTO despacho.contas (slug, nome, senha_hash, desenvolvedor) VALUES ($1, $2, $3, true)', [CONTA, 'Clínica Exemplo', hashSenha(SENHA)]);
 await new Promise((ok) => servidor.listen(0, ok));
 const B = `http://127.0.0.1:${servidor.address().port}`;
 let cookie;
@@ -119,6 +119,13 @@ try {
   await js(`document.querySelector('#conta').value = ${JSON.stringify(CONTA)}; document.querySelector('#senha').value = ${JSON.stringify(SENHA)}; document.querySelector('#botao').click()`);
   await ate("document.querySelector('.passo')", 'início com os passos');
   await foto('02-inicio');
+  // conta de desenvolvedor: gaveta de contas, criar uma e ver a senha (a conta criada sai na limpeza do fim)
+  await clicarExato('.topo button', 'Contas');
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Contas'", 'gaveta de contas');
+  await js("const i = [...document.querySelectorAll('.gaveta input')]; i[0].value = 'Clínica Teste Telas'; i[0].dispatchEvent(new Event('input')); [...document.querySelectorAll('.gaveta button')].find((b) => b.textContent === 'Criar conta').click()");
+  await ate("document.body.textContent.includes('Conta criada')", 'senha da conta criada');
+  await foto('02b-contas');
+  await js("document.querySelector('#gaveta-raiz .fundo-gaveta')?.click()");
 
   await clicarTexto('#abas button', 'Entregas');
   await ate("document.querySelectorAll('.lista .item').length >= 10", 'lista de entregas');
@@ -338,7 +345,7 @@ try {
 } finally {
   ws.close();
   edge.kill();
-  await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [CONTA]);
+  await dono.query("DELETE FROM despacho.contas WHERE slug = ANY($1)", [[CONTA, 'clinica-teste-telas']]);
   await dono.end();
   await new Promise((ok) => servidor.close(ok));
   await new Promise((ok) => busca.close(ok));

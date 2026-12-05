@@ -740,3 +740,33 @@ test('lista só com nomes: endereço escrito na hora vira local, favorito vira a
   locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
   assert.equal(locais.find((l) => l.id === mont.id).favorito, false);
 });
+
+test('conta de desenvolvedor cria contas e gera senha nova; as outras não podem', async () => {
+  const comum = await entrar(contas.a);
+  assert.equal((await chamar('/api/dev/contas', { cookie: comum })).status, 403);
+  assert.equal((await chamar('/api/dev/contas', { metodo: 'POST', cookie: comum, corpo: { slug: 'x-qualquer', nome: 'X' } })).status, 403);
+
+  await dono.query('UPDATE despacho.contas SET desenvolvedor = true WHERE slug = $1', [contas.b]);
+  const dev = await entrar(contas.b);
+  assert.equal((await chamar('/api/eu', { cookie: dev })).dados.conta.desenvolvedor, true);
+  const slug = `teste-c-${SUFIXO}`;
+  try {
+    assert.equal((await chamar('/api/dev/contas', { metodo: 'POST', cookie: dev, corpo: { slug: 'Com Espaço', nome: 'X' } })).status, 400);
+    const nova = (await chamar('/api/dev/contas', { metodo: 'POST', cookie: dev, corpo: { slug, nome: 'Clínica Nova' } })).dados;
+    assert.equal(nova.slug, slug);
+    assert.ok(nova.senha.length >= 10);
+    assert.equal((await chamar('/api/dev/contas', { metodo: 'POST', cookie: dev, corpo: { slug, nome: 'De novo' } })).status, 409);
+    // a conta nova entra com a senha mostrada, não é desenvolvedora e não vê nada das outras
+    const r = await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: nova.senha } });
+    assert.ok(r.cookie);
+    assert.equal((await chamar('/api/eu', { cookie: r.cookie })).dados.conta.desenvolvedor, false);
+    assert.deepEqual((await chamar('/api/operacoes', { cookie: r.cookie })).dados, []);
+    // senha nova: a antiga para de valer
+    const troca = (await chamar(`/api/dev/contas/${slug}/senha`, { metodo: 'POST', cookie: dev })).dados;
+    assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: nova.senha } })).status, 401);
+    assert.ok((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: troca.senha } })).cookie);
+    assert.ok((await chamar('/api/dev/contas', { cookie: dev })).dados.some((k) => k.slug === slug));
+  } finally {
+    await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [slug]);
+  }
+});

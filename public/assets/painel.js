@@ -1005,10 +1005,56 @@ setInterval(() => {
     if (E.aba === 'inicio' || (E.aba === 'rotas' && !E.rota)) desenhar();
   }, 60_000);
 
+// ── Contas (só a conta de desenvolvedor vê) ─────────────────────────────────
+// Cria a conta de outra pessoa ou empresa e gera senha nova para quem esqueceu. A senha aparece uma vez só.
+function caixaSenha(r, titulo) {
+  const texto = `Despacho: ${location.origin}
+Conta: ${r.slug}
+Senha: ${r.senha}`;
+  return el('div.cartao.pilha', { style: 'margin-bottom:14px;border-color:var(--marca)' },
+    el('h3', titulo),
+    el('p', 'Conta: ', el('b', r.slug), el('br'), 'Senha: ', el('b', { style: 'font-family:ui-monospace,monospace;font-size:17px' }, r.senha)),
+    el('p.suave.pequeno', 'Anote ou envie agora: a senha não aparece de novo. Se perder, gere outra aqui.'),
+    el('div.linha',
+      el('button', { onclick: async () => { await navigator.clipboard.writeText(texto).catch(() => {}); recado('Copiado.'); } }, 'Copiar'),
+      el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(texto)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp')));
+}
+async function gavetaContas(aviso = null) {
+  const contas = await api('/api/dev/contas');
+  const slug = el('input', { placeholder: 'ex.: imago', autocapitalize: 'none', spellcheck: false, maxlength: 40 });
+  const nome = el('input', { placeholder: 'ex.: IMAGO Radiologia', maxlength: 80 });
+  const dev = el('input', { type: 'checkbox' });
+  // o identificador sai do nome enquanto ninguém mexeu nele
+  let slugMexido = false;
+  slug.addEventListener('input', () => { slugMexido = true; });
+  nome.addEventListener('input', () => { if (!slugMexido) slug.value = nome.value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40); });
+  const criar = el('button.principal', { onclick: () => agir(criar, async () => {
+    const r = await api('/api/dev/contas', { metodo: 'POST', corpo: { slug: slug.value, nome: nome.value, desenvolvedor: dev.checked } });
+    gavetaContas(caixaSenha(r, `Conta criada: ${r.nome}`));
+  }) }, 'Criar conta');
+  abrirGaveta('Contas', el('div',
+    aviso,
+    el('div.secao', { style: 'margin-top:0' }, el('h3', { style: 'margin-bottom:10px' }, 'Nova conta'),
+      el('p.suave.pequeno', { style: 'margin-bottom:12px' }, 'Cada conta tem as próprias operações, locais e entregadores, e não enxerga as outras.'),
+      campo('Nome', nome), campo('Identificador (é o que se digita em "Conta" para entrar)', slug),
+      el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, dev, 'Também pode criar contas (desenvolvedor)'),
+      criar),
+    el('div.secao', el('h3', { style: 'margin-bottom:10px' }, plural(contas.length, 'conta', 'contas')),
+      el('div.lista', contas.map((k) => el('div.item',
+        el('div.corpo', el('div.titulo', k.nome), el('div.sub', [k.slug, `desde ${dataBR(k.criado_em)}`].join(' · '))),
+        k.desenvolvedor ? el('span.etiqueta.marca', 'Desenvolvedor') : null,
+        el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+          if (!confirm(`Gerar senha nova para "${k.nome}"? A senha atual para de funcionar.`)) return;
+          const r = await api(`/api/dev/contas/${k.slug}/senha`, { metodo: 'POST' });
+          gavetaContas(caixaSenha(r, `Senha nova: ${r.nome}`));
+        }) }, 'Nova senha')))))));
+}
+
 // ── partida ─────────────────────────────────────────────────────────────────
 agir(null, async () => {
   const eu = await api('/api/eu');
   document.getElementById('conta').textContent = eu.conta.nome;
+  if (eu.conta.desenvolvedor) document.getElementById('sair').before(el('button.liso', { onclick: () => gavetaContas() }, 'Contas'));
   await carregarOperacoes();
   irPara('inicio');
   ligarAoVivo();

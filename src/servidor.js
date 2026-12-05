@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { comConta, plataforma, conferirBanco, encerrarBanco } from './banco.js';
 import { migrar } from './migrar.js';
-import { conferirSenha, criarSessao, lerSessao, novoCodigo, resumo, PASTA_ARQUIVOS } from './seguranca.js';
+import { conferirSenha, criarSessao, lerSessao, novoCodigo, resumo, hashSenha, novaSenha, PASTA_ARQUIVOS } from './seguranca.js';
 import { lerCsv, escreverCsv, chave } from './texto.js';
 import * as R from './regras.js';
 import { publicar, assinar } from './aovivo.js';
@@ -112,7 +112,37 @@ rota('POST', '/api/entrar', 'aberto', async (c) => {
   return { ok: true };
 });
 rota('POST', '/api/sair', 'aberto', (c) => { c.res.setHeader('Set-Cookie', 'sessao=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); return { ok: true }; });
-rota('GET', '/api/eu', 'painel', async (c) => ({ conta: await plataforma.um('SELECT slug, nome, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]) }));
+rota('GET', '/api/eu', 'painel', async (c) => ({ conta: await plataforma.um('SELECT slug, nome, desenvolvedor, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]) }));
+
+// ── contas (só desenvolvedor) ──
+// O desenvolvedor cria contas para outros e gera senha nova, pelo painel. A senha aparece uma vez, na resposta.
+async function exigirDesenvolvedor(c) {
+  const eu = await plataforma.um('SELECT desenvolvedor FROM contas WHERE id = $1', [c.conta]);
+  if (!eu?.desenvolvedor) throw new R.Recusa('Só a conta de desenvolvedor mexe em contas.', 403);
+}
+const SLUG = /^[a-z0-9-]{2,40}$/;
+rota('GET', '/api/dev/contas', 'painel', async (c) => {
+  await exigirDesenvolvedor(c);
+  return plataforma('SELECT slug, nome, desenvolvedor, criado_em FROM contas ORDER BY criado_em');
+});
+rota('POST', '/api/dev/contas', 'painel', async (c) => {
+  await exigirDesenvolvedor(c);
+  const d = await corpoJson(c.req);
+  const slug = String(d.slug ?? '').trim().toLowerCase(), nome = String(d.nome ?? '').trim().slice(0, 80);
+  if (!SLUG.test(slug)) throw new R.Recusa('Identificador da conta: de 2 a 40 letras minúsculas, números ou hífen, sem espaço nem acento.');
+  if (!nome) throw new R.Recusa('Informe o nome da conta.');
+  if (await plataforma.um('SELECT 1 FROM contas WHERE slug = $1', [slug])) throw new R.Recusa('Já existe uma conta com esse identificador.', 409);
+  const senha = novaSenha();
+  await plataforma('INSERT INTO contas (slug, nome, senha_hash, desenvolvedor) VALUES ($1, $2, $3, $4)', [slug, nome, hashSenha(senha), !!d.desenvolvedor]);
+  return { slug, nome, senha };
+});
+rota('POST', '/api/dev/contas/:slug/senha', 'painel', async (c) => {
+  await exigirDesenvolvedor(c);
+  const senha = novaSenha();
+  const r = await plataforma('UPDATE contas SET senha_hash = $1 WHERE slug = $2 RETURNING slug, nome', [hashSenha(senha), c.p.slug]);
+  if (!r.length) throw new R.Recusa('Conta não encontrada.', 404);
+  return { ...r[0], senha };
+});
 rota('POST', '/api/conta/chave-api', 'painel', async (c) => {
   const chave = `dsp_${novoCodigo(24)}`;
   await plataforma('UPDATE contas SET chave_api_hash = $1 WHERE id = $2', [resumo(chave), c.conta]);
@@ -523,6 +553,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     // DESPACHO_MIGRAR=1: aplica as migrações pendentes antes de atender (precisa de DESPACHO_DB_DONO)
     if (process.env.DESPACHO_MIGRAR === '1') { const feitas = await migrar(); if (feitas.length) console.log(`Migrações aplicadas: ${feitas.join(', ')}`); }
+    // DESPACHO_DEV_SENHA: cria a conta "developer" na primeira subida, com essa senha, sem terminal no servidor.
+    // Se a conta já existe, não mexe (trocar a senha é pelo painel ou pelo comando criar-conta).
+    if (process.env.DESPACHO_DEV_SENHA) {
+      const nova = await plataforma(`INSERT INTO contas (slug, nome, senha_hash, desenvolvedor) VALUES ('developer', 'Developer', $1, true)
+        ON CONFLICT (slug) DO NOTHING RETURNING slug`, [hashSenha(process.env.DESPACHO_DEV_SENHA)]);
+      if (nova.length) console.log('Conta "developer" criada com a senha de DESPACHO_DEV_SENHA. A variável pode ser apagada.');
+    }
     const b = await conferirBanco();
     servidor.listen(PORTA, () => console.log(`Despacho em http://localhost:${PORTA} (banco: ${b.papel}, ${b.contas} conta(s))`));
   } catch (e) {
