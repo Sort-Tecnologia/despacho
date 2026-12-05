@@ -250,11 +250,33 @@ async function gavetaEntrega(id) {
   const pendente = e.estado === 'pendente';
   const aberta = pendente || e.estado === 'em_rota';
 
-  const local = el('input', { list: 'lista-locais', value: e.local_nome ?? '', placeholder: 'Nome do prédio, clínica ou endereço', disabled: !pendente });
+  const local = el('input', { list: 'lista-locais', value: e.local_nome ?? '', placeholder: 'Clínica, prédio ou endereço (ex.: Rua Montevidéu, 720)', disabled: !pendente });
   const complemento = el('input', { value: e.complemento, placeholder: 'Andar, sala, quem recebe', disabled: !pendente });
   const outros = e.enderecos.filter((x) => x.local_id !== e.local_id && x.estado !== 'falhou');
   const falhos = e.enderecos.filter((x) => x.estado === 'falhou');
-  const bSalvarLocal = el('button.principal', { onclick: () => salvar(local.value.trim() ? { local_nome: local.value, complemento: complemento.value } : { local_id: null }, bSalvarLocal, 'Local salvo.') }, 'Salvar local');
+  const favoritar = el('input', { type: 'checkbox' });
+  const corpoLocal = () => (local.value.trim() ? { local_nome: local.value, complemento: complemento.value, favoritar: favoritar.checked } : { local_id: null });
+  const bSalvarLocal = el('button.principal', { onclick: () => salvar(corpoLocal(), bSalvarLocal, 'Local salvo.') }, 'Salvar local');
+  // Para quem está pondo os endereços um a um: salva e abre a próxima entrega que ainda não tem local.
+  const irParaProxima = async () => {
+    const faltam = await api(`/api/operacoes/${E.op}/entregas?pendencia=sem_local`);
+    const prox = faltam.find((x) => x.id !== id);
+    desenhar();
+    if (prox) gavetaEntrega(prox.id); else { fecharGaveta(); recado('Todas as entregas têm local.'); }
+  };
+  const bProxima = el('button', { onclick: () => agir(bProxima, async () => {
+    if (local.value.trim()) await api(`/api/entregas/${id}`, { metodo: 'PATCH', corpo: corpoLocal() });
+    await irParaProxima();
+  }) }, local.value.trim() || !e.local_id ? 'Salvar e ir para a próxima sem local' : 'Próxima sem local');
+  // Favoritos: um toque define o local (o mesmo prédio de vários médicos).
+  const favoritos = locais.filter((l) => l.favorito && l.id !== e.local_id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const localAtual = locais.find((l) => l.id === e.local_id);
+  if (localAtual?.favorito) favoritar.checked = true;
+  const usarFavorito = (l, botao) => agir(botao, async () => {
+    await api(`/api/entregas/${id}`, { metodo: 'PATCH', corpo: { local_id: l.id, complemento: complemento.value } });
+    recado(`Local: ${l.nome}.`);
+    if (e.local_id == null) await irParaProxima(); else { desenhar(); gavetaEntrega(id); }
+  });
 
   const desfecho = el('select', Object.entries(DESFECHOS).map(([v, t]) => el('option', { value: v }, t)));
   const recebido = el('input', { placeholder: 'Quem recebeu' });
@@ -286,8 +308,11 @@ async function gavetaEntrega(id) {
     el('div.secao',
       el('h3', { style: 'margin-bottom:10px' }, 'Onde entregar'),
       el('datalist', { id: 'lista-locais' }, locais.map((l) => el('option', { value: l.nome }))),
+      favoritos.length && pendente ? el('div', { style: 'margin-bottom:12px' }, el('label', '★ Endereços favoritos'),
+        el('div.filtros', favoritos.map((l) => el('button', { title: [l.endereco, l.cidade].filter(Boolean).join(' · ') || l.nome, onclick: (ev) => usarFavorito(l, ev.currentTarget) }, `★ ${l.nome}`)))) : null,
       campo('Local', local), campo('Complemento', complemento),
-      pendente ? el('div', bSalvarLocal) : el('p.suave.pequeno', 'O local só muda enquanto a entrega está pendente.'),
+      pendente ? el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin:-4px 0 12px' }, favoritar, localAtual?.favorito ? '★ Já é favorito' : '★ Favoritar este endereço (para usar em outros da lista)') : null,
+      pendente ? el('div.linha', bSalvarLocal, bProxima) : el('p.suave.pequeno', 'O local só muda enquanto a entrega está pendente.'),
       e.local_id && !e.local_com_ponto ? el('p.aviso', { style: 'margin-top:12px' }, 'Este local ainda não tem ponto no mapa, e sem ponto ele fica fora das rotas automáticas. ',
         el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); gavetaLocal(locais.find((l) => l.id === e.local_id), locais); } }, 'Marcar no mapa agora')) : null,
       outros.length && pendente ? el('div', { style: 'margin-top:12px' }, el('label', 'Outros endereços conhecidos'),
@@ -322,9 +347,9 @@ function textoEvento(v) {
 // ── Locais ──────────────────────────────────────────────────────────────────
 async function telaLocais() {
   const todos = await api(`/api/operacoes/${E.op}/locais`);
-  const filtros = [['com', 'Com entregas'], ['sem_ponto', 'Sem ponto no mapa'], ['todos', 'Todos']];
+  const filtros = [['com', 'Com entregas'], ['favoritos', '★ Favoritos'], ['sem_ponto', 'Sem ponto no mapa'], ['todos', 'Todos']];
   if (!filtros.some(([v]) => v === E.filtroLocais)) E.filtroLocais = 'com';
-  const passa = { com: (l) => l.pendentes + l.em_rota > 0 || l.partida, sem_ponto: (l) => l.lat == null && l.pendentes + l.em_rota > 0, todos: () => true }[E.filtroLocais];
+  const passa = { com: (l) => l.pendentes + l.em_rota > 0 || l.partida, sem_ponto: (l) => l.lat == null && l.pendentes + l.em_rota > 0, favoritos: (l) => l.favorito, todos: () => true }[E.filtroLocais];
   const lista = todos.filter(passa);
   const alternar = el('div.alternar', [['', 'Lista'], ['mapa', 'Mapa']].map(([v, t]) => el('button', { 'aria-pressed': String((E.locaisMapa ? 'mapa' : '') === v), onclick: () => { E.locaisMapa = v === 'mapa'; telaLocais(); } }, t)));
   const cabecalho = [
@@ -366,7 +391,7 @@ async function telaLocais() {
   tela.replaceChildren(el('div.pilha', cabecalho,
     el('p.suave.pequeno', plural(lista.length, 'local', 'locais')),
     lista.length ? el('div.lista', lista.map((l) => el('button.item', { onclick: () => gavetaLocal(l, todos) },
-      el('div.corpo', el('div.titulo', l.nome), el('div.sub', [[l.endereco, l.cidade].filter(Boolean).join(' · ') || 'Sem endereço escrito', l.horarios?.length ? `recebe ${horariosTexto(l.horarios)}` : null].filter(Boolean).join(' · '))),
+      el('div.corpo', el('div.titulo', l.favorito ? el('span', { style: 'color:#d97706', title: 'Favorito' }, '★ ') : null, l.nome), el('div.sub', [[l.endereco, l.cidade].filter(Boolean).join(' · ') || 'Sem endereço escrito', l.horarios?.length ? `recebe ${horariosTexto(l.horarios)}` : null].filter(Boolean).join(' · '))),
       l.partida ? el('span.etiqueta.marca', 'Partida') : null,
       l.lat == null ? el('span.etiqueta.erro', 'Sem ponto') : l.ponto_aproximado ? el('span.etiqueta.alerta', 'Ponto aproximado') : null,
       l.nota ? el('span.etiqueta', 'Tem anotação') : null,
@@ -439,6 +464,7 @@ async function gavetaLocal(l, todos) {
   const nota = el('textarea', { rows: 3, placeholder: 'De onde veio o endereço, o que falta conferir' }, l.nota);
   const partida = el('input', { type: 'checkbox', checked: l.partida });
   const aproximado = el('input', { type: 'checkbox', checked: !!l.ponto_aproximado });
+  const favorito = el('input', { type: 'checkbox', checked: !!l.favorito });
   // horário de recebimento: até dois períodos (manhã e tarde, com o almoço fechado no meio)
   const hora = (min, rotulo) => el('input', { type: 'time', value: min == null ? '' : horaMin(min), 'aria-label': rotulo, style: 'width:auto' });
   const periodos = [0, 1].map((i) => [hora(l.horarios?.[i]?.[0], `Começo do ${i + 1}º período`), hora(l.horarios?.[i]?.[1], `Fim do ${i + 1}º período`)]);
@@ -476,7 +502,7 @@ async function gavetaLocal(l, todos) {
   const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
     const horarios = periodos.map(([a, b]) => [minDaHora(a.value), minDaHora(b.value)]);
     if (horarios.some(([a, b]) => (a == null) !== (b == null))) throw new Error('No horário de recebimento, preencha o começo e o fim do período.');
-    const corpo = { nome: nome.value, endereco: endereco.value, cidade: cidade.value, observacao: obs.value, nota: nota.value, partida: partida.checked, ponto_aproximado: aproximado.checked, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null,
+    const corpo = { nome: nome.value, endereco: endereco.value, cidade: cidade.value, observacao: obs.value, nota: nota.value, partida: partida.checked, ponto_aproximado: aproximado.checked, favorito: favorito.checked, lat: ponto?.lat ?? null, lng: ponto?.lng ?? null,
       horarios: horarios.filter(([a]) => a != null) };
     await api(novo ? '/api/locais' : `/api/locais/${l.id}`, { metodo: novo ? 'POST' : 'PATCH', corpo });
     recado('Local salvo.'); fecharGaveta(); desenhar();
@@ -505,6 +531,7 @@ async function gavetaLocal(l, todos) {
     campo('Recado para o entregador', obs),
     el('div.campo', el('label', 'Horário de recebimento (em branco: recebe a qualquer hora)'),
       el('div.linha', { style: 'gap:6px' }, periodos[0][0], el('span.suave', 'às'), periodos[0][1], el('span.suave', 'e'), periodos[1][0], el('span.suave', 'às'), periodos[1][1])),
+    el('label.linha', { style: 'color:var(--tinta);font-size:15px;margin-bottom:14px' }, favorito, '★ Endereço favorito (aparece como atalho ao definir o local de qualquer entrega)'),
     salvar,
     el('details.mais', el('summary', 'Mais opções'),
       el('div.secao',

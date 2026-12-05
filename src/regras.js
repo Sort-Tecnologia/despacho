@@ -201,7 +201,7 @@ export async function resumoOperacao(q, operacaoId) {
 /** Locais com o que há para entregar em cada um, nesta operação. */
 export async function listarLocais(q, operacaoId) {
   return q(
-    `SELECT l.id, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.nota, l.partida, l.ponto_aproximado, l.horarios,
+    `SELECT l.id, l.nome, l.endereco, l.cidade, l.lat, l.lng, l.observacao, l.nota, l.partida, l.ponto_aproximado, l.horarios, l.favorito,
             count(e.id) FILTER (WHERE e.estado = 'pendente') AS pendentes,
             count(e.id) FILTER (WHERE e.estado = 'pendente' AND l.lat IS NOT NULL) AS prontas,
             count(e.id) FILTER (WHERE e.estado = 'pendente' AND en.estado IS DISTINCT FROM 'confirmado') AS a_confirmar,
@@ -246,11 +246,12 @@ export async function salvarLocal(q, id, d) {
   // sem ponto não há o que ser aproximado
   const aproximado = lat == null ? false : d.ponto_aproximado === undefined ? atual?.ponto_aproximado ?? false : !!d.ponto_aproximado;
   const horarios = JSON.stringify(d.horarios === undefined ? atual?.horarios ?? [] : lerHorarios(d.horarios));
+  const favorito = d.favorito === undefined ? atual?.favorito ?? false : !!d.favorito;
   if (id) {
-    await q('UPDATE locais SET nome=$1, chave=$2, endereco=$3, cidade=$4, lat=$5, lng=$6, observacao=$7, nota=$8, partida=$9, ponto_aproximado=$10, horarios=$11 WHERE id=$12', [...campos, partida, aproximado, horarios, id]);
+    await q('UPDATE locais SET nome=$1, chave=$2, endereco=$3, cidade=$4, lat=$5, lng=$6, observacao=$7, nota=$8, partida=$9, ponto_aproximado=$10, horarios=$11, favorito=$12 WHERE id=$13', [...campos, partida, aproximado, horarios, favorito, id]);
     return id;
   }
-  return (await q.um('INSERT INTO locais (nome, chave, endereco, cidade, lat, lng, observacao, nota, partida, ponto_aproximado, horarios) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id', [...campos, partida, aproximado, horarios])).id;
+  return (await q.um('INSERT INTO locais (nome, chave, endereco, cidade, lat, lng, observacao, nota, partida, ponto_aproximado, horarios, favorito) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id', [...campos, partida, aproximado, horarios, favorito])).id;
 }
 
 /** Junta o local `origem` no `destino` (o mesmo prédio cadastrado com dois nomes). */
@@ -291,13 +292,25 @@ export async function detalheEntrega(q, id) {
   return e;
 }
 
-/** Painel: troca local, complemento, quantidade, observação; confirma o endereço; cancela ou reabre. */
+/** Texto que parece endereço de rua (tem número ou começa por rua, avenida...), e não só nome de prédio. */
+export const pareceEndereco = (t) => /\d/.test(t) || /^(rua|r\.|av\.?|avenida|travessa|tv\.?|pra[çc]a|rodovia|alameda|estrada)\s/i.test(String(t).trim());
+
+/**
+ * Painel: troca local, complemento, quantidade, observação; confirma o endereço; cancela ou reabre.
+ * Devolve { procurar: true } quando o local escrito é um endereço novo sem ponto (o servidor manda procurar no mapa).
+ */
 export async function editarEntrega(q, id, d, autor = 'painel') {
   const e = await q.um('SELECT * FROM entregas WHERE id = $1', [id]);
   exigir(e, 'Entrega não encontrada.', 404);
+  let procurar = false;
   if (d.local_id !== undefined || d.local_nome) {
     exigir(e.estado === 'pendente', 'Só dá para trocar o local de uma entrega pendente.', 409);
-    const localId = d.local_nome ? await garantirLocal(q, d.local_nome) : d.local_id == null ? null : Number(d.local_id);
+    // Escrito na hora ("Rua Montevidéu, 720"): o próprio texto vira o endereço do local, para a busca achar o ponto.
+    const nomeLocal = String(d.local_nome ?? '').trim();
+    const localId = nomeLocal ? await garantirLocal(q, nomeLocal, pareceEndereco(nomeLocal) ? { endereco: nomeLocal } : {}) : d.local_id == null ? null : Number(d.local_id);
+    if (nomeLocal && localId != null && pareceEndereco(nomeLocal)) await q("UPDATE locais SET endereco = $1 WHERE id = $2 AND endereco = ''", [nomeLocal, localId]);
+    if (localId != null && d.favoritar) await q('UPDATE locais SET favorito = true WHERE id = $1', [localId]);
+    if (localId != null) procurar = !!(await q.um("SELECT 1 FROM locais WHERE id = $1 AND lat IS NULL AND endereco <> ''", [localId]));
     if (localId != null) {
       exigir(await q.um('SELECT 1 FROM locais WHERE id = $1', [localId]), 'Local não encontrado.', 404);
       await garantirEndereco(q, e.destinatario_id, localId, d.complemento ?? '');
@@ -326,6 +339,7 @@ export async function editarEntrega(q, id, d, autor = 'painel') {
     await q("UPDATE entregas SET estado = 'pendente', rota_id = NULL, desfecho = NULL, entregue_em = NULL WHERE id = $1", [id]);
     await evento(q, id, 'reabertura', { de: e.estado }, autor);
   }
+  return { procurar, operacao_id: e.operacao_id };
 }
 
 /**

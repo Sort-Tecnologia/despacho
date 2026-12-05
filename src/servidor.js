@@ -173,7 +173,13 @@ rota('POST', '/api/operacoes/:id/rotas/automaticas', 'painel', async (c) => { c.
 
 // entregas
 rota('GET', '/api/entregas/:id', 'painel', (c) => R.detalheEntrega(c.q, numero(c.p.id)));
-rota('PATCH', '/api/entregas/:id', 'painel', async (c) => { await R.editarEntrega(c.q, numero(c.p.id), await corpoJson(c.req)); c.avisar({ tipo: 'rotas' }); return R.detalheEntrega(c.q, numero(c.p.id)); });
+rota('PATCH', '/api/entregas/:id', 'painel', async (c) => {
+  const r = await R.editarEntrega(c.q, numero(c.p.id), await corpoJson(c.req));
+  // endereço novo escrito no painel: procura o ponto no mapa em segundo plano, como depois de importar uma lista
+  if (r.procurar) c.depois(() => procurarPontos(c.conta, r.operacao_id));
+  c.avisar({ tipo: 'rotas' });
+  return R.detalheEntrega(c.q, numero(c.p.id));
+});
 rota('POST', '/api/entregas/:id/desfecho', 'painel', async (c) => {
   const id = numero(c.p.id), d = await corpoJson(c.req);
   const antes = await c.q.um('SELECT e.rota_id, t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]);

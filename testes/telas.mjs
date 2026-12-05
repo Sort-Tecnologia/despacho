@@ -126,6 +126,19 @@ try {
   await js("document.querySelector('.lista .item').click()");
   await ate("document.querySelector('.gaveta h2')", 'gaveta da entrega');
   await foto('04-entrega');
+  // endereço favorito: atalho de um toque na entrega sem local
+  {
+    const favorito = locais.find((l) => l.lat != null && !l.partida);
+    await chamar(`/api/locais/${favorito.id}`, 'PATCH', { favorito: true });
+    const semLocal = (await chamar(`/api/operacoes/${op.id}/entregas?pendencia=sem_local`))[0];
+    await js("document.querySelector('#gaveta-raiz .fundo-gaveta, #gaveta-raiz .fechar')?.click()");
+    await clicarTexto('#abas button', 'Locais');
+    await clicarTexto('#abas button', 'Entregas');
+    await ate("document.querySelectorAll('.lista .item').length >= 10", 'lista de entregas de novo');
+    await js(`[...document.querySelectorAll('.lista .item')].find((b) => b.textContent.includes(${JSON.stringify(semLocal.nome)})).click()`);
+    await ate("document.body.textContent.includes('Endereços favoritos')", 'atalho de favoritos na entrega sem local');
+    await foto('04b-entrega-favoritos');
+  }
   await js("document.querySelector('.fundo-gaveta').click()");
 
   await clicarTexto('#abas button', 'Locais');

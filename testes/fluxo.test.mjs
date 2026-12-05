@@ -708,3 +708,35 @@ test('recomeçar a operação limpa os testes: rotas, registros e o que eles mud
   assert.equal((await chamar(`/api/operacoes/${outra.op.id}/rotas`, { cookie })).dados.length, 1);
   assert.equal((await chamar(`/api/operacoes/${teste.op.id}/recomecar`, { metodo: 'POST', cookie: await entrar(contas.b), corpo: { nome: 'Ensaio Geral' } })).status, 404);
 });
+
+test('lista só com nomes: endereço escrito na hora vira local, favorito vira atalho para os outros', async () => {
+  const cookie = await entrar(contas.b);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Lista crua' } })).dados;
+  const imp = (await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome\nDra. Alfa\nDr. Beta\nDr. Gama' } })).dados;
+  assert.equal(imp.entregas, 3);
+  await buscasEmCurso();
+  const sem = (await chamar(`/api/operacoes/${op.id}/entregas?pendencia=sem_local`, { cookie })).dados;
+  assert.equal(sem.length, 3);
+  const [alfa, beta, gama] = ['Dra. Alfa', 'Dr. Beta', 'Dr. Gama'].map((n) => sem.find((x) => x.nome === n));
+
+  // endereço escrito na entrega, já favoritado: o texto vira o endereço do local (a busca do ponto usa ele)
+  const r = await chamar(`/api/entregas/${alfa.id}`, { metodo: 'PATCH', cookie, corpo: { local_nome: 'Rua Montevidéu, 720', complemento: 'Sala 3', favoritar: true } });
+  assert.equal(r.status, 200);
+  await buscasEmCurso();
+  let locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const mont = locais.find((l) => l.nome === 'Rua Montevidéu, 720');
+  assert.equal(mont.endereco, 'Rua Montevidéu, 720');
+  assert.equal(mont.favorito, true);
+
+  // o favorito serve para os próximos com um toque (local_id); nome de prédio sem número não vira endereço
+  await chamar(`/api/entregas/${beta.id}`, { metodo: 'PATCH', cookie, corpo: { local_id: mont.id } });
+  await chamar(`/api/entregas/${gama.id}`, { metodo: 'PATCH', cookie, corpo: { local_nome: 'Edifício Sem Número' } });
+  locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  assert.equal(locais.find((l) => l.id === mont.id).pendentes, 2);
+  assert.equal(locais.find((l) => l.nome === 'Edifício Sem Número').endereco, '');
+
+  // desfavoritar pelo local
+  await chamar(`/api/locais/${mont.id}`, { metodo: 'PATCH', cookie, corpo: { favorito: false } });
+  locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  assert.equal(locais.find((l) => l.id === mont.id).favorito, false);
+});
