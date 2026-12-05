@@ -765,7 +765,21 @@ test('conta de desenvolvedor cria contas e gera senha nova; as outras não podem
     const troca = (await chamar(`/api/dev/contas/${slug}/senha`, { metodo: 'POST', cookie: dev })).dados;
     assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: nova.senha } })).status, 401);
     assert.ok((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: troca.senha } })).cookie);
-    assert.ok((await chamar('/api/dev/contas', { cookie: dev })).dados.some((k) => k.slug === slug));
+    assert.ok((await chamar('/api/dev/contas', { cookie: dev })).dados.some((k) => k.slug === slug && k.senha_provisoria && k.ultimo_acesso_em));
+
+    // primeiro acesso com a senha provisória: a entrada pede a troca; a senha atual é conferida
+    const primeiro = await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: troca.senha } });
+    assert.equal(primeiro.dados.trocar_senha, true);
+    const trocar = (corpo) => chamar('/api/conta/senha', { metodo: 'POST', cookie: primeiro.cookie, corpo });
+    assert.equal((await trocar({ atual: 'errada', nova: 'minha-senha-1' })).status, 400);
+    assert.equal((await trocar({ atual: troca.senha, nova: 'curta' })).status, 400);
+    assert.equal((await trocar({ atual: troca.senha, nova: 'minha-senha-1' })).status, 200);
+    const depois = await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: 'minha-senha-1' } });
+    assert.equal(depois.dados.trocar_senha, false);
+    assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: troca.senha } })).status, 401);
+    // nas configurações, sempre que quiser, com a senha anterior
+    assert.equal((await chamar('/api/conta/senha', { metodo: 'POST', cookie: depois.cookie, corpo: { atual: 'minha-senha-1', nova: 'minha-senha-2' } })).status, 200);
+    assert.ok((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: slug, senha: 'minha-senha-2' } })).cookie);
   } finally {
     await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [slug]);
   }

@@ -120,7 +120,9 @@ try {
   await ate("document.querySelector('.passo')", 'início com os passos');
   await foto('02-inicio');
   // conta de desenvolvedor: gaveta de contas, criar uma e ver a senha (a conta criada sai na limpeza do fim)
-  await clicarExato('.topo button', 'Contas');
+  await js("document.querySelector('#menu-conta').click()");
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Configurações'", 'configurações pelo nome da conta');
+  await clicarExato('.gaveta button', 'Gerenciar contas');
   await ate("document.querySelector('.gaveta h2')?.textContent === 'Contas'", 'gaveta de contas');
   await js("const i = [...document.querySelectorAll('.gaveta input')]; i[0].value = 'Clínica Teste Telas'; i[0].dispatchEvent(new Event('input')); [...document.querySelectorAll('.gaveta button')].find((b) => b.textContent === 'Criar conta').click()");
   await ate("document.body.textContent.includes('Conta criada')", 'senha da conta criada');
@@ -342,10 +344,34 @@ try {
   await ir('/');
   await ate("document.querySelector('.passo')", 'início no celular');
   await foto('16-inicio-celular');
+
+  // configurações: trocar a própria senha
+  await js("document.querySelector('#menu-conta').click()");
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Configurações'", 'gaveta de configurações');
+  await foto('35-configuracoes');
+  await ir('/instalar');
+  await ate("document.querySelector('#passos').children.length", 'página de instalação');
+  await foto('37-instalar');
+  await ir('/');
+  await ate("document.querySelector('#menu-conta')", 'painel de volta');
+
+  // primeiro acesso com senha provisória: a entrada pede a senha nova e só então abre o painel
+  await dono.query("INSERT INTO despacho.contas (slug, nome, senha_hash, senha_provisoria) VALUES ('provisoria-telas', 'Conta Nova', $1, true)", [hashSenha('provisoria-123')]);
+  await js("fetch('/api/sair', { method: 'POST' })");
+  await espera(300);
+  await ir('/');
+  await ate("document.querySelector('#form')", 'tela de entrada');
+  await js("document.querySelector('#conta').value = 'provisoria-telas'; document.querySelector('#senha').value = 'provisoria-123'; document.querySelector('#botao').click()");
+  await ate("!document.querySelector('#form-nova').hidden", 'pedido da senha nova no primeiro acesso');
+  await foto('36-primeiro-acesso');
+  await js("document.querySelector('#nova').value = 'senha-da-pessoa'; document.querySelector('#repetir').value = 'senha-da-pessoa'; document.querySelector('#botao-nova').click()");
+  await ate("document.querySelector('.topo')", 'painel depois de criar a senha');
+  const conta = (await dono.query("SELECT senha_provisoria FROM despacho.contas WHERE slug = 'provisoria-telas'")).rows[0];
+  if (conta.senha_provisoria) erros.push('a senha continuou provisória depois da troca');
 } finally {
   ws.close();
   edge.kill();
-  await dono.query("DELETE FROM despacho.contas WHERE slug = ANY($1)", [[CONTA, 'clinica-teste-telas']]);
+  await dono.query("DELETE FROM despacho.contas WHERE slug = ANY($1)", [[CONTA, 'clinica-teste-telas', 'provisoria-telas']]);
   await dono.end();
   await new Promise((ok) => servidor.close(ok));
   await new Promise((ok) => busca.close(ok));

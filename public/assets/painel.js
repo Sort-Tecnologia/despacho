@@ -40,7 +40,7 @@ async function carregarOperacoes(escolher) {
 }
 document.getElementById('operacao').addEventListener('change', (ev) => { E.op = Number(ev.target.value); localStorage.setItem('despacho.op', E.op); irPara('inicio'); });
 document.getElementById('abas').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) irPara(b.dataset.aba, { filtro: '', busca: '' }); });
-document.getElementById('sair').addEventListener('click', async () => { await api('/api/sair', { metodo: 'POST' }); location.href = '/'; });
+const sair = async () => { await api('/api/sair', { metodo: 'POST' }); location.href = '/'; };
 document.getElementById('nova-operacao').addEventListener('click', () => gavetaNovaOperacao());
 
 function gavetaNovaOperacao() {
@@ -78,7 +78,7 @@ function cartaoInstalar() {
   const texto = conviteInstalar ? 'O painel fica na tela inicial com o nome "Central" e abre direto, sem barra do navegador.'
     : iphone ? 'No Safari, toque em Compartilhar (o quadrado com a seta para cima) e depois em "Adicionar à Tela de Início".'
     : celular ? 'No menu do navegador (os três pontinhos), toque em "Instalar aplicativo" ou "Adicionar à tela inicial".'
-    : `Abra ${location.origin} no navegador do celular, entre com a conta e use "Instalar" ou "Adicionar à tela inicial".`;
+    : `Abra ${location.origin}/instalar no celular: a página mostra o passo a passo do Android e do iPhone.`;
   return el('div.cartao.pilha', { style: 'margin-top:8px' },
     el('div.entre', el('h3', 'Painel no celular'), fechar),
     el('p.suave.pequeno', texto),
@@ -1014,7 +1014,7 @@ Senha: ${r.senha}`;
   return el('div.cartao.pilha', { style: 'margin-bottom:14px;border-color:var(--marca)' },
     el('h3', titulo),
     el('p', 'Conta: ', el('b', r.slug), el('br'), 'Senha: ', el('b', { style: 'font-family:ui-monospace,monospace;font-size:17px' }, r.senha)),
-    el('p.suave.pequeno', 'Anote ou envie agora: a senha não aparece de novo. Se perder, gere outra aqui.'),
+    el('p.suave.pequeno', 'Senha provisória: vale para o primeiro acesso, quando a pessoa escolhe a dela. Anote ou envie agora: ela não aparece de novo.'),
     el('div.linha',
       el('button', { onclick: async () => { await navigator.clipboard.writeText(texto).catch(() => {}); recado('Copiado.'); } }, 'Copiar'),
       el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(texto)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp')));
@@ -1041,8 +1041,9 @@ async function gavetaContas(aviso = null) {
       criar),
     el('div.secao', el('h3', { style: 'margin-bottom:10px' }, plural(contas.length, 'conta', 'contas')),
       el('div.lista', contas.map((k) => el('div.item',
-        el('div.corpo', el('div.titulo', k.nome), el('div.sub', [k.slug, `desde ${dataBR(k.criado_em)}`].join(' · '))),
+        el('div.corpo', el('div.titulo', k.nome), el('div.sub', [k.slug, `desde ${dataBR(k.criado_em)}`, k.ultimo_acesso_em ? `último acesso ${dataBR(k.ultimo_acesso_em)}` : 'nunca entrou'].join(' · '))),
         k.desenvolvedor ? el('span.etiqueta.marca', 'Desenvolvedor') : null,
+        k.senha_provisoria ? el('span.etiqueta.alerta', 'Senha provisória') : null,
         el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
           if (!confirm(`Gerar senha nova para "${k.nome}"? A senha atual para de funcionar.`)) return;
           const r = await api(`/api/dev/contas/${k.slug}/senha`, { metodo: 'POST' });
@@ -1050,11 +1051,38 @@ async function gavetaContas(aviso = null) {
         }) }, 'Nova senha')))))));
 }
 
+// ── Configurações da própria conta ──────────────────────────────────────────
+function gavetaConfiguracoes(conta, primeiroAcesso = false) {
+  const atual = el('input', { type: 'password', autocomplete: 'current-password' });
+  const nova = el('input', { type: 'password', autocomplete: 'new-password', minlength: 8 });
+  const repetir = el('input', { type: 'password', autocomplete: 'new-password', minlength: 8 });
+  const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
+    if (nova.value !== repetir.value) throw new Error('As duas senhas novas não são iguais.');
+    await api('/api/conta/senha', { metodo: 'POST', corpo: { atual: atual.value, nova: nova.value } });
+    conta.senha_provisoria = false;
+    fecharGaveta();
+    recado('Senha trocada.');
+  }) }, 'Trocar senha');
+  abrirGaveta(primeiroAcesso ? 'Crie sua senha' : 'Configurações', el('div',
+    el('div.entre', { style: 'margin-bottom:14px' }, el('p.suave.pequeno', `Conta ${conta.slug} · ${conta.nome}`), el('button', { onclick: sair }, 'Sair')),
+    conta.desenvolvedor && !primeiroAcesso ? el('div.secao', { style: 'margin-top:0' }, el('h3', { style: 'margin-bottom:6px' }, 'Contas'),
+      el('p.suave.pequeno', { style: 'margin-bottom:10px' }, 'Criar contas para outras pessoas e gerar senha provisória.'),
+      el('button', { onclick: () => gavetaContas() }, 'Gerenciar contas')) : null,
+    el('div.secao', { style: 'margin-top:0' }, el('h3', { style: 'margin-bottom:10px' }, 'Trocar senha'),
+      primeiroAcesso ? el('p.aviso', { style: 'margin-bottom:12px' }, 'Você está com a senha provisória que recebeu. Escolha a sua para continuar usando.') : null,
+      campo(primeiroAcesso ? 'Senha que você recebeu' : 'Senha atual', atual),
+      campo('Senha nova (pelo menos 8 caracteres)', nova), campo('Repita a senha nova', repetir), salvar)));
+  atual.focus();
+}
+
 // ── partida ─────────────────────────────────────────────────────────────────
 agir(null, async () => {
   const eu = await api('/api/eu');
   document.getElementById('conta').textContent = eu.conta.nome;
-  if (eu.conta.desenvolvedor) document.getElementById('sair').before(el('button.liso', { onclick: () => gavetaContas() }, 'Contas'));
+  // nome da conta no topo: abre as configurações (senha, contas para o desenvolvedor, sair). Um botão só cabe no celular.
+  document.getElementById('menu-conta').addEventListener('click', () => gavetaConfiguracoes(eu.conta));
+  // ainda com a senha provisória (fechou a tela de entrada no meio): pede a senha nova antes de qualquer coisa
+  if (eu.conta.senha_provisoria) gavetaConfiguracoes(eu.conta, true);
   await carregarOperacoes();
   irPara('inicio');
   ligarAoVivo();

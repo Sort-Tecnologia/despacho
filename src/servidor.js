@@ -71,6 +71,8 @@ const numero = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0)
 
 // páginas
 rota('GET', '/', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, lerSessao(cookies(c.req).sessao) ? 'painel.html' : 'entrar.html')));
+// link de instalação do painel (Android e iPhone): o que se manda para quem coordena
+rota('GET', '/instalar', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'instalar.html')));
 rota('GET', '/e/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'entregador.html')));
 rota('GET', '/rotas/:id/imprimir', 'painel', (c) => arquivo(c.res, path.join(PUBLICO, 'imprimir.html')));
 rota('GET', '/a/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'acompanhar.html')));
@@ -106,13 +108,29 @@ rota('POST', '/api/entrar', 'aberto', async (c) => {
   const quem = ip(c.req);
   if (!podeTentar(quem)) throw new R.Recusa('Muitas tentativas. Aguarde alguns minutos.', 429);
   const { conta = '', senha = '' } = await corpoJson(c.req);
-  const reg = await plataforma.um('SELECT id, senha_hash FROM contas WHERE slug = $1', [String(conta).trim().toLowerCase()]);
+  const reg = await plataforma.um('SELECT id, senha_hash, senha_provisoria FROM contas WHERE slug = $1', [String(conta).trim().toLowerCase()]);
   if (!reg || !conferirSenha(senha, reg.senha_hash)) { contarErro(quem); throw new R.Recusa('Conta ou senha incorreta.', 401); }
+  await plataforma('UPDATE contas SET ultimo_acesso_em = now() WHERE id = $1', [reg.id]);
   c.res.setHeader('Set-Cookie', `sessao=${criarSessao(reg.id)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${14 * 86400}${PROXY ? '; Secure' : ''}`);
-  return { ok: true };
+  // senha provisória (gerada pelo desenvolvedor): a tela de entrada pede a senha nova antes de abrir o painel
+  return { ok: true, trocar_senha: reg.senha_provisoria };
 });
 rota('POST', '/api/sair', 'aberto', (c) => { c.res.setHeader('Set-Cookie', 'sessao=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); return { ok: true }; });
-rota('GET', '/api/eu', 'painel', async (c) => ({ conta: await plataforma.um('SELECT slug, nome, desenvolvedor, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]) }));
+rota('GET', '/api/eu', 'painel', async (c) => ({ conta: await plataforma.um('SELECT slug, nome, desenvolvedor, senha_provisoria, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]) }));
+// Trocar a própria senha: no primeiro acesso (senha provisória) e, depois, nas configurações. Pede a senha atual.
+rota('POST', '/api/conta/senha', 'painel', async (c) => {
+  const quem = ip(c.req);
+  if (!podeTentar(quem)) throw new R.Recusa('Muitas tentativas. Aguarde alguns minutos.', 429);
+  const { atual = '', nova = '' } = await corpoJson(c.req);
+  const reg = await plataforma.um('SELECT senha_hash FROM contas WHERE id = $1', [c.conta]);
+  if (!reg || !conferirSenha(atual, reg.senha_hash)) { contarErro(quem); throw new R.Recusa('A senha atual não confere.', 400); }
+  const n = String(nova);
+  if (n.length < 8) throw new R.Recusa('A senha nova precisa ter pelo menos 8 caracteres.');
+  if (n.length > 200) throw new R.Recusa('Senha longa demais.');
+  if (n === String(atual)) throw new R.Recusa('A senha nova precisa ser diferente da atual.');
+  await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = false WHERE id = $2', [hashSenha(n), c.conta]);
+  return { ok: true };
+});
 
 // ── contas (só desenvolvedor) ──
 // O desenvolvedor cria contas para outros e gera senha nova, pelo painel. A senha aparece uma vez, na resposta.
@@ -123,7 +141,7 @@ async function exigirDesenvolvedor(c) {
 const SLUG = /^[a-z0-9-]{2,40}$/;
 rota('GET', '/api/dev/contas', 'painel', async (c) => {
   await exigirDesenvolvedor(c);
-  return plataforma('SELECT slug, nome, desenvolvedor, criado_em FROM contas ORDER BY criado_em');
+  return plataforma('SELECT slug, nome, desenvolvedor, senha_provisoria, ultimo_acesso_em, criado_em FROM contas ORDER BY criado_em');
 });
 rota('POST', '/api/dev/contas', 'painel', async (c) => {
   await exigirDesenvolvedor(c);
@@ -133,13 +151,13 @@ rota('POST', '/api/dev/contas', 'painel', async (c) => {
   if (!nome) throw new R.Recusa('Informe o nome da conta.');
   if (await plataforma.um('SELECT 1 FROM contas WHERE slug = $1', [slug])) throw new R.Recusa('Já existe uma conta com esse identificador.', 409);
   const senha = novaSenha();
-  await plataforma('INSERT INTO contas (slug, nome, senha_hash, desenvolvedor) VALUES ($1, $2, $3, $4)', [slug, nome, hashSenha(senha), !!d.desenvolvedor]);
+  await plataforma('INSERT INTO contas (slug, nome, senha_hash, desenvolvedor, senha_provisoria) VALUES ($1, $2, $3, $4, true)', [slug, nome, hashSenha(senha), !!d.desenvolvedor]);
   return { slug, nome, senha };
 });
 rota('POST', '/api/dev/contas/:slug/senha', 'painel', async (c) => {
   await exigirDesenvolvedor(c);
   const senha = novaSenha();
-  const r = await plataforma('UPDATE contas SET senha_hash = $1 WHERE slug = $2 RETURNING slug, nome', [hashSenha(senha), c.p.slug]);
+  const r = await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = true WHERE slug = $2 RETURNING slug, nome', [hashSenha(senha), c.p.slug]);
   if (!r.length) throw new R.Recusa('Conta não encontrada.', 404);
   return { ...r[0], senha };
 });

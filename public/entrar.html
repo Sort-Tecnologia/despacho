@@ -29,6 +29,24 @@
     <p class="aviso erro" id="erro" hidden></p>
     <button class="principal" id="botao">Entrar</button>
   </form>
+  <!-- primeiro acesso: a senha recebida é provisória e a pessoa escolhe a dela antes de abrir o painel -->
+  <form class="entrar pilha" id="form-nova" method="post" onsubmit="return false" hidden>
+    <div>
+      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f46e5"/><path d="M10.5 20.5C10.5 14 21.5 17.5 21.5 12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="10.5" cy="22" r="2.7" fill="#fff"/><circle cx="21.5" cy="9.5" r="3" fill="none" stroke="#fff" stroke-width="2.6"/></svg>Despacho</p>
+      <h2 style="margin-top:6px">Crie sua senha</h2>
+      <p class="suave">A senha que você recebeu vale só para este primeiro acesso. Escolha a sua, com pelo menos 8 caracteres.</p>
+    </div>
+    <div>
+      <label for="nova">Senha nova</label>
+      <input id="nova" type="password" autocomplete="new-password" minlength="8" required>
+    </div>
+    <div>
+      <label for="repetir">Repita a senha nova</label>
+      <input id="repetir" type="password" autocomplete="new-password" minlength="8" required>
+    </div>
+    <p class="aviso erro" id="erro-nova" hidden></p>
+    <button class="principal" id="botao-nova">Salvar e entrar</button>
+  </form>
   <script type="module">
     import { api } from '/assets/comum.js';
     const erro = document.getElementById('erro'), botao = document.getElementById('botao');
@@ -39,8 +57,10 @@
       botao.disabled = true;
       const conta = document.getElementById('conta').value.trim().toLowerCase();
       try {
-        await api('/api/entrar', { metodo: 'POST', corpo: { conta, senha: document.getElementById('senha').value } });
+        const senha = document.getElementById('senha').value;
+        const r = await api('/api/entrar', { metodo: 'POST', corpo: { conta, senha } });
         localStorage.setItem('despacho.conta', conta);
+        if (r.trocar_senha) return pedirSenhaNova(senha);
         location.href = '/';
       } catch (e) {
         erro.textContent = e.message;
@@ -48,6 +68,25 @@
         botao.disabled = false;
       }
     });
+    function pedirSenhaNova(provisoria) {
+      document.getElementById('form').hidden = true;
+      const f = document.getElementById('form-nova'), erroNova = document.getElementById('erro-nova'), b = document.getElementById('botao-nova');
+      f.hidden = false;
+      document.getElementById('nova').focus();
+      f.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        erroNova.hidden = true;
+        const nova = document.getElementById('nova').value;
+        if (nova !== document.getElementById('repetir').value) { erroNova.textContent = 'As duas senhas não são iguais.'; erroNova.hidden = false; return; }
+        b.disabled = true;
+        try {
+          await api('/api/conta/senha', { metodo: 'POST', corpo: { atual: provisoria, nova } });
+          location.href = '/';
+        } catch (e) {
+          erroNova.textContent = e.message; erroNova.hidden = false; b.disabled = false;
+        }
+      });
+    }
   </script>
 </body>
 </html>
