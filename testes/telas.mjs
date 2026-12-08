@@ -183,6 +183,14 @@ try {
   await ate("document.querySelector('.parada')", 'detalhe da rota');
   await espera(1500);
   await foto('09-rota');
+  // saída avulsa: a gaveta de trocar o ponto de partida, em "outro ponto"
+  await clicarExato('.coluna button', 'Trocar');
+  await ate("document.querySelector('.gaveta select[aria-label=\"De onde sai\"]')", 'gaveta do ponto de partida');
+  await js("const s = document.querySelector('.gaveta select[aria-label=\"De onde sai\"]'); s.value = 'outro'; s.dispatchEvent(new Event('change'))");
+  await ate("document.querySelector('.gaveta .mapa.leaflet-container')", 'mapa da partida avulsa');
+  await js("document.querySelector('.gaveta input[placeholder^=\"Buscar\"]').value = '-23.5600, -46.6600'; [...document.querySelectorAll('.gaveta button')].find((b) => b.textContent === 'Buscar').click()");
+  await foto('09b-partida-avulsa');
+  await clicarExato('.gaveta button', 'Fechar');
   await js("document.querySelector('.coluna').scrollTo(0, 620)");
   await foto('10-rota-paradas');
 

@@ -477,6 +477,21 @@ function relogioDaRota(rota) {
 const tempoNaParada = (entregas) => ATENDIMENTO.porParada + ATENDIMENTO.porEntrega * entregas;
 
 const partidaAtual = (q) => q.um('SELECT id, nome, lat, lng FROM locais WHERE partida AND lat IS NOT NULL LIMIT 1');
+/** De onde a rota sai: o ponto avulso dela, se tiver; senão a partida da conta. `avulsa` diz qual dos dois. */
+async function partidaDaRota(q, rotaId) {
+  const r = await q.um('SELECT partida_nome, partida_lat, partida_lng FROM rotas WHERE id = $1', [rotaId]);
+  if (r?.partida_lat != null) return { id: null, nome: r.partida_nome || 'Ponto de partida', lat: r.partida_lat, lng: r.partida_lng, avulsa: true };
+  const p = await partidaAtual(q);
+  return p ? { ...p, avulsa: false } : null;
+}
+/** Ponto de partida avulso vindo do painel: { nome, lat, lng } válido, null (volta à da conta) ou undefined. */
+function lerPartida(p) {
+  if (p === undefined) return undefined;
+  if (p === null || p === '') return null;
+  const lat = Number(p.lat), lng = Number(p.lng);
+  exigir(Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0), 'Ponto de partida inválido.');
+  return { nome: String(p.nome ?? '').trim().slice(0, 120) || 'Ponto de partida', lat, lng };
+}
 
 /** Tempo de carro entre a partida e as paradas, pelo serviço de ruas. null quando ele não responde (vale linha reta). */
 async function custos(paradas, partida) {
@@ -486,7 +501,7 @@ async function custos(paradas, partida) {
 /** Guarda na rota o caminho por ruas da ordem atual; sem o serviço de ruas, a rota fica marcada como linha reta. */
 async function atualizarTrajeto(q, rotaId) {
   const paradas = await q('SELECT l.lat, l.lng FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem', [rotaId]);
-  const partida = await partidaAtual(q);
+  const partida = await partidaDaRota(q, rotaId);
   const t = await ruas.trajeto(pontosDaMatriz(paradas, partida));
   // pernas: segundos até cada parada com ponto. Sem partida, a primeira parada é o começo (zero).
   const pernas = t ? (partida ? t.pernas : [0, ...t.pernas]) : null;
@@ -510,7 +525,7 @@ async function ordenar(q, rotaId) {
     `SELECT p.local_id AS id, l.lat, l.lng, l.horarios,
             (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga
        FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId])).map((p) => ({ ...p, janelas: emSegundos(p.horarios) }));
-  const partida = await partidaAtual(q);
+  const partida = await partidaDaRota(q, rotaId);
   const r = otimizar(paradas, partida, await custos(paradas, partida), { saida: relogioDaRota(rota).segundos, servico: (p) => tempoNaParada(p.carga) });
   for (const [i, localId] of r.ordem.entries()) await q('UPDATE paradas SET ordem = $1 WHERE rota_id = $2 AND local_id = $3', [i + 1, rotaId, localId]);
   await atualizarTrajeto(q, rotaId);
@@ -535,7 +550,7 @@ export async function reordenarRestantes(q, rotaId) {
   const feitas = paradas.filter((p) => !p.carga).sort((a, b) => quando(a.feita_em) - quando(b.feita_em) || a.ordem - b.ordem);
   const abertas = paradas.filter((p) => p.carga > 0);
   const recente = rota.posicao_lat != null && Date.now() - quando(rota.posicao_em) < 5 * 60_000;
-  let origem = recente ? { lat: rota.posicao_lat, lng: rota.posicao_lng } : feitas.filter((p) => p.lat != null).at(-1) ?? (await partidaAtual(q)) ?? null;
+  let origem = recente ? { lat: rota.posicao_lat, lng: rota.posicao_lng } : feitas.filter((p) => p.lat != null).at(-1) ?? (await partidaDaRota(q, rotaId)) ?? null;
   const horario = { saida: relogioDaRota(rota).segundos, servico: (p) => tempoNaParada(p.carga) };
   const nova = feitas.map((p) => p.id);
   // primeiro o que segue no roteiro; depois o que foi deixado para depois, a partir de onde o primeiro grupo termina
@@ -609,8 +624,9 @@ export async function criarRota(q, operacaoId, d) {
   // número seguinte ao maior "Rota N" que existe: desfazer uma rota do meio não repete nome
   const nomes = await q('SELECT nome FROM rotas WHERE operacao_id = $1', [operacaoId]);
   const numero = Math.max(0, ...nomes.map((r) => Number(/^Rota (\d+)$/.exec(r.nome)?.[1] ?? 0))) + 1;
-  const rota = await q.um('INSERT INTO rotas (operacao_id, nome, dia, entregador_id, saida_min) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id || null, lerSaida(d.saida_min)]);
+  const avulsa = lerPartida(d.partida) ?? null;
+  const rota = await q.um('INSERT INTO rotas (operacao_id, nome, dia, entregador_id, saida_min, partida_nome, partida_lat, partida_lng) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id || null, lerSaida(d.saida_min), avulsa?.nome ?? null, avulsa?.lat ?? null, avulsa?.lng ?? null]);
   const pegas = await q(
     `UPDATE entregas e SET estado = 'em_rota', rota_id = $1
       WHERE e.operacao_id = $2 AND e.estado = 'pendente' AND e.local_id = ANY($3::bigint[])
@@ -643,10 +659,11 @@ export async function criarRotasAutomaticas(q, operacaoId, d) {
       GROUP BY l.id ORDER BY l.id`, [operacaoId]);
   const semPonto = locais.filter((l) => l.lat == null);
   exigir(locais.length > semPonto.length, 'Nenhuma entrega esperando em local com ponto no mapa.', 409);
-  const partida = await partidaAtual(q);
+  const avulsa = lerPartida(d.partida) ?? null;
+  const partida = avulsa ?? await partidaAtual(q);
   const { grupos } = dividir(locais, partida, max, await custos(locais, partida));
   const rotas = [];
-  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, saida_min: d.saida_min, local_ids: g, ordem_pronta: g, entregador_id: null }));
+  for (const g of grupos) rotas.push(await criarRota(q, operacaoId, { dia: d.dia, saida_min: d.saida_min, local_ids: g, ordem_pronta: g, entregador_id: null, partida: avulsa }));
   return { rotas, locais_sem_ponto: semPonto.length, entregas_fora: semPonto.reduce((s, l) => s + l.carga, 0) };
 }
 
@@ -687,7 +704,8 @@ export async function mapaRotas(q, operacaoId) {
     `SELECT r.id AS rota_id, r.posicao_lat AS lat, r.posicao_lng AS lng, r.posicao_em AS em, g.nome AS entregador
        FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id
       WHERE r.operacao_id = $1 AND r.estado = 'liberada' AND r.posicao_lat IS NOT NULL`, [operacaoId]);
-  return { partida: (await partidaAtual(q)) ?? null, paradas, trajetos, posicoes };
+  const partidas = await q('SELECT id AS rota_id, partida_nome AS nome, partida_lat AS lat, partida_lng AS lng FROM rotas WHERE operacao_id = $1 AND partida_lat IS NOT NULL', [operacaoId]);
+  return { partida: (await partidaAtual(q)) ?? null, partidas, paradas, trajetos, posicoes };
 }
 
 export async function detalheRota(q, rotaId) {
@@ -711,7 +729,7 @@ export async function detalheRota(q, rotaId) {
        FROM eventos v JOIN entregas e ON e.id = v.entrega_id JOIN destinatarios d ON d.id = e.destinatario_id
       WHERE v.rota_id = $1 AND v.tipo = 'desfecho' AND v.detalhe->>'desfecho' IN ('ausente', 'local_fechado', 'mudou_endereco')
       ORDER BY v.em`, [rotaId]);
-  const partida = await partidaAtual(q);
+  const partida = await partidaDaRota(q, rotaId);
   for (const p of paradas) {
     p.entregas = entregas.filter((e) => e.local_id === p.local_id);
     p.tentativas = tentativas.filter((t) => t.local_id === p.local_id);
@@ -777,6 +795,13 @@ export async function editarRota(q, rotaId, d) {
   if (d.nome) await q('UPDATE rotas SET nome = $1 WHERE id = $2', [String(d.nome).trim().slice(0, 80), rotaId]);
   if (d.dia) { exigir(/^\d{4}-\d{2}-\d{2}$/.test(d.dia), 'Dia inválido.'); await q('UPDATE rotas SET dia = $1 WHERE id = $2', [d.dia, rotaId]); }
   if (d.saida_min !== undefined) await q('UPDATE rotas SET saida_min = $1 WHERE id = $2', [lerSaida(d.saida_min), rotaId]);
+  const partida = lerPartida(d.partida);
+  if (partida !== undefined) {
+    await q('UPDATE rotas SET partida_nome = $1, partida_lat = $2, partida_lng = $3 WHERE id = $4', [partida?.nome ?? null, partida?.lat ?? null, partida?.lng ?? null, rotaId]);
+    // saída nova muda o melhor caminho: rota ainda sem nada feito é reordenada; em andamento, só o trajeto é refeito
+    const algoFeito = await q.um(`SELECT 1 FROM paradas p WHERE p.rota_id = $1 AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') LIMIT 1`, [rotaId]);
+    if (algoFeito) await atualizarTrajeto(q, rotaId); else await ordenar(q, rotaId);
+  }
   if (d.estado === 'liberada') await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'montando'", [rotaId]);
 }
 
@@ -806,7 +831,7 @@ export async function moverParada(q, rotaId, localId, destinoId = null) {
     if (!(await q.um('SELECT 1 FROM paradas WHERE rota_id = $1 AND local_id = $2', [destinoId, localId]))) {
       const la = await q('SELECT l.lat, l.lng FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem', [destinoId]);
       const novo = await q.um('SELECT lat, lng FROM locais WHERE id = $1', [localId]);
-      const partida = await partidaAtual(q);
+      const partida = await partidaDaRota(q, destinoId);
       let posicao = la.length; // sem ponto, vai para o fim
       if (novo.lat != null) {
         let menor = Infinity;

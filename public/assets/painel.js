@@ -638,7 +638,13 @@ async function telaRotas() {
   }
   for (const id of ids) {
     const paradas = geral.paradas.filter((p) => p.rota_id === id && p.lat != null);
-    const caminho = [...(geral.partida ? [[geral.partida.lat, geral.partida.lng]] : []), ...paradas.map((p) => [p.lat, p.lng])];
+    const avulsa = geral.partidas?.find((x) => x.rota_id === id);
+    const saida = avulsa ?? geral.partida;
+    if (avulsa) {
+      const m = L.marker([avulsa.lat, avulsa.lng], { icon: pino('S', cor(id)), zIndexOffset: -100 }).bindTooltip(`${nomes.get(id)} sai de ${avulsa.nome}`).on('click', () => abrir(id)).addTo(mapa);
+      itens.push({ marcador: m, lat: avulsa.lat, lng: avulsa.lng });
+    }
+    const caminho = [...(saida ? [[saida.lat, saida.lng]] : []), ...paradas.map((p) => [p.lat, p.lng])];
     const pelasRuas = geral.trajetos.find((t) => t.rota_id === id)?.trajeto;
     if (pelasRuas?.length) L.polyline(pelasRuas, { color: cor(id), weight: 4, opacity: .7 }).addTo(mapa);
     else L.polyline(caminho, { color: cor(id), weight: 3, opacity: .55, dashArray: '6 6' }).addTo(mapa);
@@ -710,9 +716,98 @@ const hojeLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6
  * O caminho normal: o sistema divide tudo o que está pronto em rotas por região, na melhor ordem, e já reparte
  * entre os entregadores cadastrados.
  */
+// ── Ponto de partida avulso ─────────────────────────────────────────────────
+/**
+ * Escolha de onde a rota sai: a partida da conta (o de sempre), um local cadastrado ou um ponto avulso (endereço
+ * buscado, link do Google Maps colado, toque no mapa ou a posição deste aparelho). `valor()` devolve null para a
+ * partida da conta, { nome, lat, lng } para as outras, e lança erro se "outro ponto" ficou sem ponto.
+ */
+function seletorPartida(locais, padrao, inicial = null) {
+  const comPonto = locais.filter((l) => l.lat != null && !l.partida).sort((a, b) => a.nome.localeCompare(b.nome));
+  const escolha = el('select', { 'aria-label': 'De onde sai' },
+    el('option', { value: 'padrao' }, padrao ? `${padrao.nome} (partida de sempre)` : 'Partida de sempre (nenhuma marcada)'),
+    comPonto.length ? el('optgroup', { label: 'Locais cadastrados' }, comPonto.map((l) => el('option', { value: `local:${l.id}` }, l.nome))) : null,
+    el('option', { value: 'outro' }, 'Outro ponto: endereço, link ou no mapa…'));
+  let ponto = inicial ? { lat: inicial.lat, lng: inicial.lng } : null;
+  const nome = el('input', { placeholder: 'Nome do ponto (ex.: Casa do Davi, Depósito)', value: inicial?.nome ?? '' });
+  const busca = el('input', { placeholder: 'Buscar endereço ou colar link do Google Maps' });
+  const resultados = el('div.filtros', { style: 'margin-top:8px' });
+  const situacao = el('p.pequeno.suave');
+  const caixa = el('div.mapa');
+  let mapa, marcador;
+  const marcar = (p, centralizar = true) => {
+    ponto = p;
+    situacao.textContent = p ? `Ponto: ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}. Arraste o pino ou toque no mapa para ajustar.` : 'Toque no mapa, busque o endereço, cole um link ou use a posição deste aparelho.';
+    if (!mapa) return;
+    marcador?.remove();
+    if (p) {
+      marcador = L.marker([p.lat, p.lng], { icon: pino('S', LARANJA), draggable: true }).addTo(mapa);
+      marcador.on('dragend', () => { const ll = marcador.getLatLng(); marcar({ lat: ll.lat, lng: ll.lng }, false); });
+      if (centralizar) mapa.setView([p.lat, p.lng], Math.max(mapa.getZoom(), 16));
+    }
+  };
+  const buscar = el('button', { onclick: () => agir(buscar, async () => {
+    const colado = lerCoordenada(busca.value);
+    if (colado) return marcar(colado);
+    const consulta = busca.value.trim();
+    if (!consulta) throw new Error('Escreva o endereço para buscar.');
+    // só o texto do endereço sai do sistema
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=4&countrycodes=br&q=${encodeURIComponent(consulta)}`).then((x) => x.json()).catch(() => []);
+    if (!r.length) throw new Error('Endereço não encontrado. Toque no mapa para marcar.');
+    resultados.replaceChildren(...r.map((x) => el('button', { onclick: () => { marcar({ lat: Number(x.lat), lng: Number(x.lon) }); if (!nome.value.trim()) nome.value = x.display_name.split(',').slice(0, 2).join(','); } }, x.display_name.split(',').slice(0, 3).join(','))));
+    marcar({ lat: Number(r[0].lat), lng: Number(r[0].lon) });
+    if (!nome.value.trim()) nome.value = r[0].display_name.split(',').slice(0, 2).join(',');
+  }) }, 'Buscar');
+  busca.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') buscar.click(); });
+  const aqui = el('button', { onclick: () => agir(aqui, () => new Promise((ok, falha) => {
+    if (!navigator.geolocation) return falha(new Error('Este aparelho não informa a posição.'));
+    navigator.geolocation.getCurrentPosition((g) => { marcar({ lat: g.coords.latitude, lng: g.coords.longitude }); if (!nome.value.trim()) nome.value = 'Onde eu estava'; ok(); },
+      () => falha(new Error('Não deu para pegar a posição. Libere a localização no navegador.')), { enableHighAccuracy: true, timeout: 15000 });
+  })) }, icone('navegar'), 'Usar onde estou');
+  const outro = el('div.pilha', { hidden: true, style: 'gap:10px;margin-top:10px' },
+    nome, el('div.linha', el('div.cresce', busca), buscar, aqui), resultados, caixa, situacao);
+  const mostrar = () => {
+    outro.hidden = escolha.value !== 'outro';
+    if (!outro.hidden && !mapa) {
+      const centro = ponto ?? padrao ?? comPonto[0] ?? { lat: -7.2307, lng: -35.8817 };
+      mapa = mapaBase(caixa, [centro.lat, centro.lng], ponto ? 16 : 13);
+      mapa.on('click', (ev) => marcar({ lat: ev.latlng.lat, lng: ev.latlng.lng }, false));
+      marcar(ponto, false);
+    }
+  };
+  if (inicial) escolha.value = 'outro';
+  escolha.addEventListener('change', mostrar);
+  return {
+    elemento: el('div', escolha, outro),
+    iniciar: mostrar,
+    valor() {
+      if (escolha.value === 'padrao') return null;
+      if (escolha.value.startsWith('local:')) { const l = comPonto.find((x) => `local:${x.id}` === escolha.value); return { nome: l.nome, lat: l.lat, lng: l.lng }; }
+      if (!ponto) throw new Error('Marque o ponto de partida: busque, cole um link, toque no mapa ou use onde você está.');
+      return { nome: nome.value.trim() || 'Ponto de partida', lat: ponto.lat, lng: ponto.lng };
+    },
+  };
+}
+
+/** Troca a saída de uma rota já montada. */
+async function gavetaPartida(r, depois) {
+  const locais = await api(`/api/operacoes/${E.op}/locais`);
+  const padrao = locais.find((l) => l.partida && l.lat != null) ?? null;
+  const sel = seletorPartida(locais, padrao, r.partida?.avulsa ? r.partida : null);
+  const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
+    await api(`/api/rotas/${r.id}`, { metodo: 'PATCH', corpo: { partida: sel.valor() } });
+    fecharGaveta(); recado('Ponto de partida atualizado.'); depois();
+  }) }, 'Salvar saída');
+  abrirGaveta('De onde a rota sai', el('div.pilha',
+    el('p.suave', 'Vale só para esta rota. Com a rota ainda sem nada entregue, as paradas são reordenadas a partir da nova saída.'),
+    sel.elemento, el('div', salvar)));
+  sel.iniciar();
+}
+
 async function gavetaMontarRotas() {
-  const [resumo, entregadores] = await Promise.all([api(`/api/operacoes/${E.op}/resumo`), api('/api/entregadores')]);
+  const [resumo, entregadores, locais] = await Promise.all([api(`/api/operacoes/${E.op}/resumo`), api('/api/entregadores'), api(`/api/operacoes/${E.op}/locais`)]);
   const prontas = resumo.entregas.prontas;
+  const saidaDe = seletorPartida(locais, locais.find((l) => l.partida && l.lat != null) ?? null);
   const dia = el('input', { type: 'date', value: hojeLocal() });
   const max = el('input', { type: 'number', min: 1, max: 500, value: 40 });
   const saida = el('input', { type: 'time', value: '08:00' });
@@ -721,7 +816,7 @@ async function gavetaMontarRotas() {
   const prever = () => { const n = Math.max(1, Math.ceil(prontas / Math.max(1, Number(max.value) || 1))); previsao.textContent = `${plural(prontas, 'entrega pronta', 'entregas prontas')}: cerca de ${plural(n, 'rota', 'rotas')}.`; };
   max.addEventListener('input', prever);
   const montar = el('button.principal', { onclick: () => agir(montar, async () => {
-    const r = await api(`/api/operacoes/${E.op}/rotas/automaticas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, max_entregas: Number(max.value) } });
+    const r = await api(`/api/operacoes/${E.op}/rotas/automaticas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, max_entregas: Number(max.value), partida: saidaDe.valor() } });
     let repartidas = 0;
     if (repartir.checked && entregadores.length) repartidas = (await api(`/api/operacoes/${E.op}/rotas/distribuir`, { metodo: 'POST' }).catch(() => ({ atribuidas: [] }))).atribuidas.length;
     fecharGaveta();
@@ -731,6 +826,7 @@ async function gavetaMontarRotas() {
   abrirGaveta('Montar rotas', el('div',
     el('p.suave', { style: 'margin-bottom:14px' }, 'O sistema divide a cidade em regiões, monta uma rota por região e deixa as paradas na melhor ordem. Depois dá para mover parada de uma rota para outra.'),
     el('div.linha', el('div.cresce', campo('Dia', dia)), el('div.cresce', campo('Saída às', saida))),
+    el('div.campo', el('label', 'Saindo de'), saidaDe.elemento),
     campo('Entregas por rota, no máximo (quanto cabe em cada carro)', max),
     entregadores.length ? el('label.linha', { style: 'margin:0 0 14px;font-size:15px;color:var(--tinta);flex-wrap:nowrap;align-items:flex-start' }, repartir, el('span', `Repartir as rotas entre ${entregadores.length === 1 ? entregadores[0].nome : `os ${entregadores.length} entregadores`}`))
       : el('p.aviso', { style: 'margin-bottom:14px' }, 'Nenhum entregador cadastrado. As rotas saem sem dono; cadastre em "Entregadores" e escolha depois.'),
@@ -909,7 +1005,10 @@ async function telaRota(id) {
       }) }, 'Desfazer rota')),
     r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
     semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
-    r.partida ? null : el('p.aviso', 'Sem ponto de partida definido: a ordem começa pela primeira parada. Marque o local de saída em Locais.'),
+    el('div.entre', { style: 'border:1px solid var(--linha);border-radius:var(--raio);padding:10px 14px' },
+      el('div', { style: 'min-width:0' }, el('div.rotulo', 'Sai de'), el('div', { style: 'font-weight:600' }, r.partida ? r.partida.nome : 'Primeira parada (sem partida marcada)'),
+        r.partida?.avulsa ? el('div.suave.pequeno', 'Ponto só desta rota') : null),
+      r.estado === 'concluida' ? null : el('button', { onclick: () => gavetaPartida(r, () => telaRota(id)) }, 'Trocar')),
     longes.length ? el('p.aviso', `${longes.length === 1 ? 'Uma parada fica' : `${longes.length} paradas ficam`} longe das outras: ${longes.map((p) => `${p.nome} (${Math.round(kmDaSaida[r.paradas.indexOf(p)])} km da saída)`).join(', ')}. Se não compensa ir no mesmo dia, use "Mover…" na parada para passar a outra rota ou tirar desta.`) : null,
     fora ? el('p.aviso.erro', `Pela previsão, ${plural(fora, 'parada é alcançada', 'paradas são alcançadas')} com o local já fechado. "Menor caminho" refaz a ordem pelo horário; se não resolver, antecipe a saída ou passe a parada para outra rota.`) : null,
     google.length ? el('p.suave.pequeno', 'Conferir no Google Maps: ', google.flatMap((g, i) => [i ? ', ' : '', el('a', { href: g.url, target: '_blank', rel: 'noopener' }, google.length === 1 ? 'rota inteira' : `paradas ${g.de} a ${g.ate}`)])) : null,

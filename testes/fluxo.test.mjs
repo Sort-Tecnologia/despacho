@@ -814,3 +814,27 @@ test('planilha com coordenadas exatas: o local já entra com o ponto e a busca n
   const entregas = (await chamar(`/api/operacoes/${op2.id}/entregas?pendencia=pronta`, { cookie })).dados;
   assert.equal(entregas.length, 5, 'tudo que tem ponto já está pronto para sair');
 });
+
+test('ponto de partida avulso: na montagem, trocado depois, de volta ao de sempre e no mapa geral', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: `Partida avulsa ${SUFIXO}` } })).dados;
+  const csv = ['nome;local;coordenadas', 'Perto Norte;Prédio Norte;"-7.2000, -35.8800"', 'Perto Sul;Prédio Sul;"-7.2600, -35.8800"'].join('\n');
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv } });
+  await buscasEmCurso();
+  // saindo do sul, a primeira parada é o Prédio Sul
+  const sul = { nome: 'Depósito Sul', lat: -7.2700, lng: -35.8800 };
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-20', max_entregas: 10, partida: { lat: 'x', lng: 2 } } })).status, 400);
+  const montadas = (await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-20', max_entregas: 10, partida: sul } })).dados;
+  assert.equal(montadas.rotas.length, 1);
+  const id = montadas.rotas[0].id;
+  let r = (await chamar(`/api/rotas/${id}`, { cookie })).dados;
+  assert.deepEqual([r.partida.nome, r.partida.avulsa, r.paradas[0].nome], ['Depósito Sul', true, 'Prédio Sul']);
+  // trocada para o norte, a rota (sem nada entregue) é reordenada
+  r = (await chamar(`/api/rotas/${id}`, { metodo: 'PATCH', cookie, corpo: { partida: { nome: 'Casa no Norte', lat: -7.1900, lng: -35.8800 } } })).dados;
+  assert.deepEqual([r.partida.nome, r.paradas[0].nome], ['Casa no Norte', 'Prédio Norte']);
+  const mapa = (await chamar(`/api/operacoes/${op.id}/rotas/mapa`, { cookie })).dados;
+  assert.deepEqual(mapa.partidas.map((p) => [p.rota_id, p.nome]), [[id, 'Casa no Norte']]);
+  // null volta para a partida de sempre da conta
+  r = (await chamar(`/api/rotas/${id}`, { metodo: 'PATCH', cookie, corpo: { partida: null } })).dados;
+  assert.notEqual(r.partida?.avulsa, true);
+});
