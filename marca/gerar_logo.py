@@ -59,26 +59,27 @@ def svg(largura, altura, defs, corpo, fundo=None):
             f'<defs>{defs}</defs>{bg}{corpo}</svg>')
 
 
-def horizontal(cor_texto, icone_fundo='grad', icone_marca=TINTA, fundo=None, margem=24):
+def horizontal(cor_texto, icone_fundo='grad', icone_marca=TINTA, fundo=None, margem=24, texto='vapt'):
     lado = 120
-    tamanho = lado * 1.02
+    # com maiúscula, o nome fica menor: a altura do V acompanha a do ícone
+    tamanho = lado * (1.02 if texto.islower() else 0.9)
     # a altura-x do texto fica centrada no ícone
     base = margem + lado / 2 + (X_ALTURA * tamanho / UPM) / 2
     x_txt = margem + lado + lado * 0.22
-    d, larg, cx = palavra('vapt', tamanho, x_txt, base)
+    d, larg, cx = palavra(texto, tamanho, x_txt, base)
     altura = max(margem * 2 + lado, cx[3] + margem)
     defs, ic = icone(margem, margem, lado, icone_fundo, icone_marca)
     return svg(x_txt + larg + margem, altura, defs, ic + f'<path d="{d}" fill="{cor_texto}"/>', fundo)
 
 
-def vertical(cor_texto, icone_fundo='grad', icone_marca=TINTA, fundo=None, margem=24):
+def vertical(cor_texto, icone_fundo='grad', icone_marca=TINTA, fundo=None, margem=24, texto='vapt'):
     lado = 160
-    tamanho = lado * 0.9
-    d0, larg, cx = palavra('vapt', tamanho, 0, 0)
+    tamanho = lado * (0.9 if texto.islower() else 0.78)
+    d0, larg, cx = palavra(texto, tamanho, 0, 0)
     w = max(lado, larg) + margem * 2
     x_ic = (w - lado) / 2
     base = margem + lado + lado * 0.16 - cx[1]  # topo do "t" logo abaixo do ícone
-    d, larg, cx = palavra('vapt', tamanho, (w - larg) / 2, base)
+    d, larg, cx = palavra(texto, tamanho, (w - larg) / 2, base)
     defs, ic = icone(x_ic, margem, lado, icone_fundo, icone_marca)
     return svg(w, cx[3] + margem, defs, ic + f'<path d="{d}" fill="{cor_texto}"/>', fundo)
 
@@ -105,6 +106,10 @@ arquivos = {
     'vapt-horizontal-branca.svg': horizontal(BRANCO, BRANCO, TINTA),
     'vapt-vertical.svg': vertical(TINTA),
     'vapt-vertical-negativa.svg': vertical(BRANCO),
+    'Vapt-nome-horizontal.svg': horizontal(TINTA, texto='Vapt'),
+    'Vapt-nome-horizontal-negativa.svg': horizontal(BRANCO, texto='Vapt'),
+    'Vapt-nome-vertical.svg': vertical(TINTA, texto='Vapt'),
+    'Vapt-nome-vertical-negativa.svg': vertical(BRANCO, texto='Vapt'),
     'vapt-palavra.svg': so_palavra(TINTA),
     'vapt-palavra-branca.svg': so_palavra(BRANCO),
 }
