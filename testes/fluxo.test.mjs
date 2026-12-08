@@ -133,7 +133,17 @@ test('fluxo de uma campanha, do arquivo à entrega', async () => {
 
   // entregue exige quem recebeu
   assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue' } })).status, 400);
-  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } })).status, 200);
+  // assinatura de quem recebeu: só PNG; a recusada não registra nada
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção', assinatura: 'data:image/jpeg;base64,/9j/' } })).status, 400);
+  assert.equal((await chamar(`/api/e/${codigo}/entregas/${ana.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção', assinatura: PNG } })).status, 200);
+  // lida dentro de uma transação, para a conta escolhida aqui não valer nas conferências de isolamento abaixo
+  await dono.query('BEGIN');
+  await dono.query("SELECT set_config('despacho.conta_id', $1, true)", [contaId]);
+  const assinada = (await dono.query('SELECT assinatura FROM despacho.entregas WHERE id = $1', [ana.id])).rows[0].assinatura;
+  await dono.query('COMMIT');
+  assert.ok(assinada.startsWith(`${ana.id}-assinatura-`) && assinada.endsWith('.png'), assinada);
+  assert.equal((await chamar(`/arquivos/${assinada}`, { cookie })).status, 200);
   // Bruno mudou de endereço: a entrega volta sem local e o endereço fica marcado
   assert.equal((await chamar(`/api/e/${codigo}/entregas/${bruno.id}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'mudou_endereco', observacao: 'foi para o Hospital Sul' } })).status, 200);
   // desfecho repetido é recusado

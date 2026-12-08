@@ -256,6 +256,12 @@ details.nomes label.item { margin: 0; cursor: pointer; min-height: 50px; }
 .opcoes button[aria-pressed=true] { background: var(--tinta); color: #fff; border-color: var(--tinta); }
 .opcoes button.cheio { grid-column: 1 / -1; }
 .opcoes button.cheio[aria-pressed=true] { background: var(--ok); border-color: var(--ok); }
+/* assinatura de quem recebeu: quadro no celular do entregador e a imagem na gaveta do painel */
+.quadro-assinatura { position: relative; }
+canvas.assinatura { display: block; width: 100%; aspect-ratio: 600 / 240; background: #fff; border: 1.5px dashed var(--linha-forte); border-radius: var(--raio); touch-action: none; cursor: crosshair; }
+.dica-assinatura { position: absolute; left: 0; right: 0; top: 0; aspect-ratio: 600 / 240; display: grid; place-items: center; color: var(--suave); font-size: 15px; pointer-events: none; }
+.assinatura-vista { margin-top: 10px; }
+.assinatura-vista img { display: block; max-width: 320px; width: 100%; margin-top: 4px; border: 1px solid var(--linha); border-radius: var(--raio); background: #fff; }
 img.previa { max-width: 100%; max-height: 180px; border-radius: var(--raio); border: 1px solid var(--linha); display: block; margin-top: 8px; }
 /* lista de rotas do entregador (aplicativo) */
 .rota-card { display: grid; gap: 12px; padding: 18px; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio-g); text-decoration: none; color: inherit; }

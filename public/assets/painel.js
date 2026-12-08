@@ -341,6 +341,7 @@ async function gavetaEntrega(id) {
     el('div.linha', el('span.etiqueta' + (cor ? '.' + cor : ''), texto), e.situacao === 'nao_atende' ? el('span.etiqueta.erro', 'Não atende mais') : null),
     el('p.suave.pequeno', { style: 'margin-top:8px' }, [e.documento && `Documento ${e.documento}`, e.posicao && `${e.posicao}º da lista`, e.pontos && `${e.pontos} pontos`, e.origem].filter(Boolean).join(' · ')),
     e.estado === 'entregue' ? el('p', { style: 'margin-top:10px' }, `Recebido por ${e.recebido_por} em ${horaBR(e.entregue_em)}.`, e.foto ? el('span', ' ', el('a', { href: `/arquivos/${e.foto}`, target: '_blank', rel: 'noopener' }, 'Ver foto')) : null) : null,
+    e.estado === 'entregue' && e.assinatura ? el('div.assinatura-vista', el('span.suave.pequeno', 'Assinatura'), el('img', { src: `/arquivos/${e.assinatura}`, alt: `Assinatura de ${e.recebido_por}` })) : null,
 
     el('div.secao',
       el('h3', { style: 'margin-bottom:10px' }, 'Onde entregar'),

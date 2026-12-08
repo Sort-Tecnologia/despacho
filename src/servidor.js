@@ -460,9 +460,9 @@ function situacaoTexto(e) {
 rota('GET', '/api/operacoes/:id/planilha', 'painel', async (c) => {
   const { operacao, linhas } = await R.exportar(c.q, numero(c.p.id));
   const csv = escreverCsv(
-    ['Posição', 'Nome', 'Documento', 'Local', 'Endereço', 'Cidade', 'Complemento', 'Volumes', 'Situação', 'Recebido por', 'Entregue em', 'Tentativas', 'Última tentativa', 'Registrado por', 'Registrado em', 'Rota', 'Dia da rota', 'Distância do local (m)', 'Foto', 'Observação'],
+    ['Posição', 'Nome', 'Documento', 'Local', 'Endereço', 'Cidade', 'Complemento', 'Volumes', 'Situação', 'Recebido por', 'Entregue em', 'Tentativas', 'Última tentativa', 'Registrado por', 'Registrado em', 'Rota', 'Dia da rota', 'Distância do local (m)', 'Foto', 'Assinatura', 'Observação'],
     linhas.map((e) => [e.posicao, e.nome, e.documento, e.local, e.endereco, e.cidade, e.complemento, e.quantidade, situacaoTexto(e), e.recebido_por, quandoBR(e.entregue_em), e.tentativas,
-      e.tentativas && e.estado !== 'entregue' ? R.DESFECHOS[e.desfecho] ?? '' : '', e.registrado_por, quandoBR(e.registrado_em), e.rota, diaBR(e.rota_dia), e.distancia_m, e.tem_foto ? 'sim' : '', e.observacao]));
+      e.tentativas && e.estado !== 'entregue' ? R.DESFECHOS[e.desfecho] ?? '' : '', e.registrado_por, quandoBR(e.registrado_em), e.rota, diaBR(e.rota_dia), e.distancia_m, e.tem_foto ? 'sim' : '', e.tem_assinatura ? 'sim' : '', e.observacao]));
   const nome = chave(operacao).toLowerCase().replace(/ /g, '-') || 'entregas';
   c.res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${nome}.csv"` });
   c.res.end(csv);
@@ -540,8 +540,9 @@ rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => 
   const e = await c.q.um('SELECT rota_id, local_id FROM entregas WHERE id = $1', [id]);
   if (!e || e.rota_id !== c.rotaId) throw new R.Recusa('Essa entrega não está nesta rota.', 404);
   const foto = d.desfecho === 'entregue' && d.foto ? salvarFoto(c.conta, id, d.foto) : '';
+  const assinatura = d.desfecho === 'entregue' && d.assinatura ? salvarAssinatura(c.conta, id, d.assinatura) : '';
   const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
-  await R.registrarDesfecho(c.q, id, { ...d, foto }, quem);
+  await R.registrarDesfecho(c.q, id, { ...d, foto, assinatura }, quem);
   const nome = (await c.q.um('SELECT t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]))?.nome;
   c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, entrega_id: id, desfecho: d.desfecho, nome, recebido_por: String(d.recebido_por ?? '').slice(0, 120), autor: quem });
   const furou = !!e.local_id && await R.furouAOrdem(c.q, c.rotaId, [e.local_id]);
@@ -554,8 +555,9 @@ rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
   const ids = Array.isArray(d.entrega_ids) ? d.entrega_ids : [];
   // a mesma foto vale para todas: grava uma vez, com o número da primeira entrega no nome
   const foto = d.desfecho === 'entregue' && d.foto && ids.length ? salvarFoto(c.conta, numero(ids[0]), d.foto) : '';
+  const assinatura = d.desfecho === 'entregue' && d.assinatura && ids.length ? salvarAssinatura(c.conta, numero(ids[0]), d.assinatura) : '';
   const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
-  const r = await R.registrarDesfechoEmLote(c.q, c.rotaId, ids, { ...d, foto }, quem);
+  const r = await R.registrarDesfechoEmLote(c.q, c.rotaId, ids, { ...d, foto, assinatura }, quem);
   const n = r.registradas.length;
   if (n) c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, desfecho: d.desfecho, autor: quem, recebido_por: String(d.recebido_por ?? '').slice(0, 120), quantas: n,
     nome: n === 1 ? r.registradas[0].nome : `${n} entregas${r.local ? ` em ${r.local}` : ''}` });
@@ -627,6 +629,12 @@ function salvarFoto(conta, entregaId, dataUrl) {
   const nome = `${entregaId}-${novoCodigo(6)}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
   writeFileSync(path.join(pasta, nome), dados);
   return nome;
+}
+
+/** A assinatura chega como PNG desenhado no celular; vai para a mesma pasta das fotos, com o nome marcando o que é. */
+function salvarAssinatura(conta, entregaId, dataUrl) {
+  if (!/^data:image\/png;base64,/.test(String(dataUrl))) throw new R.Recusa('Assinatura em formato não aceito.');
+  return salvarFoto(conta, `${entregaId}-assinatura`, dataUrl);
 }
 
 // ── atendimento ─────────────────────────────────────────────────────────────

@@ -255,6 +255,44 @@ async function reduzirFoto(arquivo) {
   return tela2.toDataURL('image/jpeg', 0.78);
 }
 
+/**
+ * Quadro de assinatura: a pessoa assina com o dedo na tela. O desenho é guardado em PNG só se alguém tiver
+ * riscado algo; o quadro em branco não vira assinatura.
+ */
+function quadroAssinatura() {
+  const tela = el('canvas.assinatura', { width: 600, height: 240, 'aria-label': 'Quadro para assinar com o dedo' });
+  const ctx = tela.getContext('2d');
+  ctx.lineWidth = 3.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0d0422';
+  let riscou = false, ultimo = null;
+  const ponto = (ev) => {
+    const r = tela.getBoundingClientRect();
+    return [(ev.clientX - r.left) * tela.width / r.width, (ev.clientY - r.top) * tela.height / r.height];
+  };
+  tela.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    tela.setPointerCapture(ev.pointerId);
+    ultimo = ponto(ev);
+    ctx.beginPath(); ctx.arc(ultimo[0], ultimo[1], 1.6, 0, Math.PI * 2); ctx.fillStyle = '#0d0422'; ctx.fill();
+    riscou = true; aviso.hidden = true;
+  });
+  tela.addEventListener('pointermove', (ev) => {
+    if (!ultimo) return;
+    ev.preventDefault();
+    const p = ponto(ev);
+    ctx.beginPath(); ctx.moveTo(ultimo[0], ultimo[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+    ultimo = p;
+  });
+  const soltar = () => { ultimo = null; };
+  tela.addEventListener('pointerup', soltar);
+  tela.addEventListener('pointercancel', soltar);
+  const aviso = el('span.dica-assinatura', 'Assine aqui com o dedo');
+  const limpar = el('button.liso.pequeno', { onclick: () => { ctx.clearRect(0, 0, tela.width, tela.height); riscou = false; aviso.hidden = false; } }, 'Limpar');
+  return {
+    no: el('div.quadro-assinatura', tela, aviso, el('div.entre', { style: 'margin-top:6px' }, el('span.suave.pequeno', 'Opcional'), limpar)),
+    valor: () => (riscou ? tela.toDataURL('image/png') : ''),
+  };
+}
+
 /** Folha de registro. `lista` tem uma entrega, ou todas as que estão em aberto na parada. */
 function abrirFolha(lista, parada) {
   const varias = lista.length > 1;
@@ -270,6 +308,7 @@ function abrirFolha(lista, parada) {
   const campoOutro = el('div.campo', { hidden: true }, el('label', 'Entregue em'), outroLugar);
   const botaoOutro = el('button.liso.pequeno', { onclick: () => { campoOutro.hidden = !campoOutro.hidden; botaoOutro.textContent = campoOutro.hidden ? 'Entreguei em outro endereço' : 'Entreguei no endereço da rota'; if (!campoOutro.hidden) outroLugar.focus(); else outroLugar.value = ''; } }, 'Entreguei em outro endereço');
   const previa = el('div');
+  const assinatura = quadroAssinatura();
   const entradaFoto = el('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
   entradaFoto.addEventListener('change', () => agir(null, async () => {
     if (!entradaFoto.files[0]) return;
@@ -287,6 +326,7 @@ function abrirFolha(lista, parada) {
         varias ? null : el('button', { onclick: () => { recebido.value = lista[0].nome; } }, 'O próprio destinatário'),
         ['Recepção', 'Secretária', 'Portaria'].map(papel))),
     varias ? null : el('div', { style: 'margin:-4px 0 10px' }, botaoOutro), varias ? null : campoOutro,
+    el('div.campo', el('label', varias ? 'Assinatura de quem recebeu (vale para todas)' : 'Assinatura de quem recebeu'), assinatura.no),
     el('div.campo', el('button', { onclick: () => entradaFoto.click() }, varias ? 'Tirar foto (opcional, vale para todas)' : 'Tirar foto (opcional)'), entradaFoto, previa));
   const dica = el('p.suave.pequeno', { style: 'margin-bottom:12px' });
   const volta = varias ? 'As entregas voltam para a fila e entram numa próxima rota, no mesmo local.' : 'A entrega volta para a fila e entra numa próxima rota, no mesmo local.';
@@ -318,7 +358,7 @@ function abrirFolha(lista, parada) {
       escolhido === 'mudou_endereco' && novoLugar.value.trim() ? `Novo endereço: ${novoLugar.value.trim()}` : null,
       escolhido === 'entregue' && !campoOutro.hidden && outroLugar.value.trim() ? `Entregue em: ${outroLugar.value.trim()}` : null,
       obs.value.trim() || null].filter(Boolean).join(' · ');
-    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao, foto: escolhido === 'entregue' ? foto : '', ...posicaoAgora() };
+    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao, foto: escolhido === 'entregue' ? foto : '', assinatura: escolhido === 'entregue' ? assinatura.valor() : '', ...posicaoAgora() };
     const uma = ids.length === 1 ? lista.find((e) => e.id === ids[0]) : null;
     try {
       const r = uma ? await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo })

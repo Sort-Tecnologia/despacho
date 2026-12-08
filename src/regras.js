@@ -174,7 +174,7 @@ export async function marcarPontoAchado(q, localId, p) {
 
 const SELECAO_ENTREGA = `
   SELECT e.id, e.estado, e.desfecho, e.complemento, e.quantidade, e.descricao, e.posicao, e.pontos, e.origem, e.observacao,
-         e.recebido_por, e.foto, e.tentativas, e.entregue_em, e.rota_id, e.local_id, e.ref_externa,
+         e.recebido_por, e.foto, e.assinatura, e.tentativas, e.entregue_em, e.rota_id, e.local_id, e.ref_externa,
          d.id AS destinatario_id, d.nome, d.documento, d.telefone, d.situacao,
          l.nome AS local_nome, l.endereco AS local_endereco, (l.lat IS NOT NULL) AS local_com_ponto,
          en.id AS endereco_id, en.estado AS endereco_estado
@@ -383,7 +383,7 @@ export async function registrarDesfecho(q, entregaId, d, autor) {
   exigir(d.desfecho !== 'entregue' || recebido, 'Informe quem recebeu.');
   const base = 'tentativas = tentativas + 1, desfecho = $2, observacao = CASE WHEN $3 = \'\' THEN observacao ELSE $3 END';
   if (d.desfecho === 'entregue') {
-    await q(`UPDATE entregas SET ${base}, estado = 'entregue', entregue_em = now(), recebido_por = $4, foto = $5 WHERE id = $1`, [entregaId, d.desfecho, obs, recebido, d.foto ?? '']);
+    await q(`UPDATE entregas SET ${base}, estado = 'entregue', entregue_em = now(), recebido_por = $4, foto = $5, assinatura = $6 WHERE id = $1`, [entregaId, d.desfecho, obs, recebido, d.foto ?? '', d.assinatura ?? '']);
     if (e.local_id) await q("UPDATE enderecos SET estado = 'confirmado', confirmado_em = now() WHERE destinatario_id = $1 AND local_id = $2", [e.destinatario_id, e.local_id]);
   } else if (d.desfecho === 'ausente' || d.desfecho === 'local_fechado') {
     await q(`UPDATE entregas SET ${base}, estado = 'pendente', rota_id = NULL WHERE id = $1`, [entregaId, d.desfecho, obs]);
@@ -892,7 +892,7 @@ export async function recomecarOperacao(q, operacaoId, { nome = '', enderecos = 
   await q("DELETE FROM eventos v USING entregas e WHERE e.id = v.entrega_id AND e.operacao_id = $1 AND v.tipo IN ('desfecho', 'reabertura')", [operacaoId]);
   await q('DELETE FROM rotas WHERE operacao_id = $1', [operacaoId]);
   await q(
-    `UPDATE entregas SET estado = 'pendente', rota_id = NULL, desfecho = NULL, recebido_por = '', foto = '', tentativas = 0, entregue_em = NULL
+    `UPDATE entregas SET estado = 'pendente', rota_id = NULL, desfecho = NULL, recebido_por = '', foto = '', assinatura = '', tentativas = 0, entregue_em = NULL
       WHERE operacao_id = $1 AND estado <> 'cancelada'`, [operacaoId]);
   let voltaram = 0;
   if (enderecos) voltaram = await q.contar(
@@ -1035,7 +1035,7 @@ export async function exportar(q, operacaoId) {
   const linhas = await q(
     `SELECT e.posicao, d.nome, d.documento, l.nome AS local, l.endereco, l.cidade, e.complemento, e.quantidade, e.descricao,
             e.estado, e.desfecho, e.local_id, en.estado AS endereco_estado, e.recebido_por, e.entregue_em, e.tentativas, e.observacao,
-            (e.foto <> '') AS tem_foto, r.nome AS rota, r.dia AS rota_dia, u.autor AS registrado_por, u.em AS registrado_em,
+            (e.foto <> '') AS tem_foto, (e.assinatura <> '') AS tem_assinatura, r.nome AS rota, r.dia AS rota_dia, u.autor AS registrado_por, u.em AS registrado_em,
             (u.detalhe->>'distancia_m')::integer AS distancia_m
        FROM entregas e
        JOIN destinatarios d ON d.id = e.destinatario_id

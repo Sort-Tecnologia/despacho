@@ -208,6 +208,14 @@ try {
   await clicarExato('.folha .filtros button', 'Recepção');
   if ((await js("document.querySelector('.folha input[placeholder^=Nome]').value")) !== 'Recepção, ') erros.push('o atalho "Recepção" não preencheu quem recebeu');
   await foto('13-entregador-registrar');
+  // assinatura com o dedo: risca um traço no quadro e confere que vira imagem
+  await js(`(() => {
+    const t = document.querySelector('.folha canvas.assinatura'); t.scrollIntoView({ block: 'center' });
+    const r = t.getBoundingClientRect(), ev = (tipo, x, y) => t.dispatchEvent(new PointerEvent(tipo, { pointerId: 1, bubbles: true, clientX: r.left + x * r.width, clientY: r.top + y * r.height }));
+    ev('pointerdown', .12, .62); for (let i = 1; i <= 24; i++) ev('pointermove', .12 + i * .03, .62 - Math.sin(i / 3) * .25); ev('pointerup', .84, .5);
+  })()`);
+  if ((await js("document.querySelector('.folha .dica-assinatura').hidden")) !== true) erros.push('o quadro de assinatura não registrou o traço');
+  await foto('13b-entregador-assinatura');
   await clicarTexto('.opcoes button', 'Mudou de endereço');
   await js("document.querySelector('.folha input[placeholder^=\"Ex.: agora\"]').value = 'Clínica Nova, Rua A, 10'");
   await foto('14-entregador-mudou');
