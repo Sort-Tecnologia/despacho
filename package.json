@@ -18,6 +18,7 @@
     "demo": "node --env-file-if-exists=.env banco/demonstracao.mjs"
   },
   "dependencies": {
+    "nodemailer": "^10.6.4",
     "pg": "^8.23.1"
   }
 }

@@ -851,3 +851,17 @@ test('apagar a operação: pede o nome, leva entregas e rotas e, se pedido, o ca
   assert.ok(!(await chamar('/api/operacoes', { cookie })).dados.some((o) => o.id === op.id));
   assert.equal((await chamar(`/api/operacoes/${op.id}/apagar`, { metodo: 'POST', cookie, corpo: { nome: 'x' } })).status, 404);
 });
+
+test('envio por e-mail: valida endereço e link, recusa sem servidor configurado e o modelo tem o botão e as marcas', async () => {
+  const { previa } = await import('../src/email.js');
+  const cookie = await entrar(contas.a);
+  const base = `http://127.0.0.1:${servidor.address().port}`;
+  assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'sem-arroba', link: `${base}/m/abc` } })).status, 400);
+  assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'a@b.com', link: 'https://golpe.example/m/abc' } })).status, 400);
+  assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'a@b.com', link: `${base}/qualquer` } })).status, 400);
+  assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'a@b.com', modelo: 'acesso', conta: 'x', senha: 'y' } })).status, 403);
+  delete process.env.SMTP_HOST;
+  assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'a@b.com', link: `${base}/m/abc` } })).status, 503);
+  const h = previa('acesso', { conta: 'imago', senha: 'S3nh4<x>', link: 'https://vapt.sortecnologia.com.br/entrar' });
+  for (const trecho of ['Acesse aqui o sistema', 'cid:vapt', 'cid:sort', 'Sort Tecnologia', 'S3nh4&lt;x&gt;', 'https://vapt.sortecnologia.com.br/entrar']) assert.ok(h.includes(trecho), trecho);
+});

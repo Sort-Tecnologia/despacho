@@ -19,6 +19,11 @@ continuam `despacho` (variáveis `DESPACHO_*`, banco e papéis `despacho`): troc
    repositório (`despacho-android/apk-antigo`). O do Vapt (`br.tec.sort.vapt`) se gera depois que o endereço novo
    estiver no ar, e vai para `public/Vapt.apk`; enquanto não existir, a página /instalar não oferece APK.
 
+6. Envio por e-mail (dados de acesso, link do entregador, link de acompanhamento): as mesmas variáveis SMTP do site
+   da Sort (`SMTP_HOST=smtp.hostinger.com`, `SMTP_PORTA=465`, `SMTP_SEGURO=true`, `SMTP_USUARIO`, `SMTP_SENHA_B64`,
+   `SMTP_DE`). Copie do serviço do site da Sort no EasyPanel. Sem elas, o botão "Enviar por e-mail" avisa que não está
+   configurado.
+
 O passo a passo genérico continua abaixo.
 
 O que precisa estar no ar para o entregador usar no celular: o servidor atrás de um endereço https e um banco

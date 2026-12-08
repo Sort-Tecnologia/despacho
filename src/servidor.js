@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { comConta, plataforma, conferirBanco, encerrarBanco } from './banco.js';
+import { enviarEmail, emailValido, emailLigado } from './email.js';
 import { migrar } from './migrar.js';
 import { conferirSenha, criarSessao, lerSessao, novoCodigo, resumo, hashSenha, novaSenha, PASTA_ARQUIVOS } from './seguranca.js';
 import { lerCsv, escreverCsv, chave } from './texto.js';
@@ -152,6 +153,38 @@ rota('POST', '/api/conta/senha', 'painel', async (c) => {
   if (n.length > 200) throw new R.Recusa('Senha longa demais.');
   if (n === String(atual)) throw new R.Recusa('A senha nova precisa ser diferente da atual.');
   await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = false WHERE id = $2', [hashSenha(n), c.conta]);
+  return { ok: true };
+});
+
+// ── envio por e-mail ──
+// O painel escolhe o destinatário e o link; o texto vem dos modelos de email.js. Só links deste sistema, e um
+// limite por conta, para o envio não virar disparo em nome da Sort.
+const enviosEmail = new Map(); // conta → { n, ate }
+rota('GET', '/api/email', 'painel', () => ({ ligado: emailLigado() }));
+rota('POST', '/api/email', 'painel', async (c) => {
+  const d = await corpoJson(c.req);
+  if (!emailValido(d.para)) throw new R.Recusa('Escreva um e-mail válido.');
+  const agora = Date.now(), uso = enviosEmail.get(c.conta);
+  if (uso && uso.ate > agora && uso.n >= 40) throw new R.Recusa('Limite de e-mails por hora atingido. Tente mais tarde.', 429);
+  const base = enderecoPublico(c.req);
+  const nome = String(d.nome ?? '').trim().slice(0, 60);
+  let modelo, dados;
+  if (d.modelo === 'acesso') {
+    const eu = await plataforma.um('SELECT desenvolvedor FROM contas WHERE id = $1', [c.conta]);
+    if (!eu?.desenvolvedor) throw new R.Recusa('Só a conta de desenvolvedor envia dados de acesso.', 403);
+    const conta = String(d.conta ?? '').trim().toLowerCase();
+    if (!(await plataforma.um('SELECT 1 FROM contas WHERE slug = $1', [conta]))) throw new R.Recusa('Conta não encontrada.', 404);
+    modelo = 'acesso'; dados = { conta, senha: String(d.senha ?? '').slice(0, 80), link: `${base}/entrar` };
+  } else {
+    let u;
+    try { u = new URL(String(d.link ?? '')); } catch { throw new R.Recusa('Link inválido.'); }
+    if (u.origin !== new URL(base).origin) throw new R.Recusa('Só dá para enviar links deste sistema.');
+    const tipo = /^\/m\/[\w.-]+$/.test(u.pathname) ? 'entregador' : /^\/e\/[\w.-]+$/.test(u.pathname) ? 'rota' : /^\/a\/[\w.-]+$/.test(u.pathname) ? 'acompanhamento' : null;
+    if (!tipo) throw new R.Recusa('Link inválido.');
+    modelo = tipo; dados = { link: u.href, nome, rota: nome || 'rota de entregas' };
+  }
+  await enviarEmail(d.para, modelo, dados).catch((e) => { throw new R.Recusa(e.status ? e.message : 'O servidor de e-mail recusou o envio. Confira o endereço e tente de novo.', e.status ?? 502); });
+  enviosEmail.set(c.conta, uso && uso.ate > agora ? { n: uso.n + 1, ate: uso.ate } : { n: 1, ate: agora + 3600_000 });
   return { ok: true };
 });
 

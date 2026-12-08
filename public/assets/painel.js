@@ -332,7 +332,8 @@ async function gavetaEntrega(id) {
     const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
     caixaAcompanhamento.replaceChildren(el('div.pilha', { style: 'margin-bottom:10px' }, campoLink, el('div.linha',
       el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
-      el('a.botao', { href: `https://wa.me/${e.telefone ? '55' + e.telefone.replace(/\D/g, '') : ''}?text=${encodeURIComponent(`Acompanhe sua entrega: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'))));
+      el('a.botao', { href: `https://wa.me/${e.telefone ? '55' + e.telefone.replace(/\D/g, '') : ''}?text=${encodeURIComponent(`Acompanhe sua entrega: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'),
+      ...botaoEmail({ link }))));
     bAcompanhamento.textContent = 'Gerar outro link';
   }) }, 'Gerar link de acompanhamento');
 
@@ -712,7 +713,7 @@ async function gavetaEntregadores() {
     const { link } = await api(`/api/entregadores/${g.id}/link`, { metodo: 'POST', corpo: { trocar } });
     caixaApp.replaceChildren(el('div.cartao.pilha', { style: 'margin-bottom:18px' },
       el('div', el('h3', `Aplicativo de ${g.nome}`), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'Envie este link uma vez. Ele abre no celular, sem senha, e pode ser instalado. As rotas liberadas para o entregador aparecem lá sozinhas.')),
-      blocoLink(link, 'Seu aplicativo de entregas', g.telefone),
+      blocoLink(link, 'Seu aplicativo de entregas', g.telefone, g.nome),
       el('div', el('button.liso.perigo', { onclick: () => confirm(`Trocar o link de ${g.nome}? O aplicativo que ele já instalou para de funcionar.`) && mostrarApp(g, true) }, 'Trocar link'))));
     if (trocar) recado('Link trocado. O anterior não funciona mais.');
   });
@@ -904,13 +905,33 @@ async function gavetaNovaRota() {
   desenharLocais();
 }
 
+/**
+ * "Enviar por e-mail": abre um campo para o endereço e manda pelo servidor (o texto do e-mail é montado lá, com o
+ * botão "Acesse aqui o sistema" e as marcas do Vapt e da Sort). `corpo` = o que vai para /api/email além do "para".
+ */
+function botaoEmail(corpo) {
+  const caixa = el('div.linha', { hidden: true, style: 'width:100%' });
+  const para = el('input', { type: 'email', placeholder: 'email@exemplo.com', autocomplete: 'email', style: 'flex:1;min-width:200px' });
+  const enviar = el('button.principal', { onclick: () => agir(enviar, async () => {
+    if (!para.value.trim()) throw new Error('Escreva o e-mail.');
+    await api('/api/email', { metodo: 'POST', corpo: { ...corpo, para: para.value.trim() } });
+    recado(`E-mail enviado para ${para.value.trim()}.`);
+    caixa.hidden = true; para.value = '';
+  }) }, 'Enviar');
+  para.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') enviar.click(); });
+  caixa.append(para, enviar);
+  const abrir = el('button', { onclick: () => { caixa.hidden = !caixa.hidden; if (!caixa.hidden) para.focus(); } }, 'Enviar por e-mail');
+  return [abrir, caixa];
+}
+
 /** Um endereço para copiar ou mandar pelo WhatsApp. */
-function blocoLink(link, texto, telefone = '') {
+function blocoLink(link, texto, telefone = '', nome = '') {
   const campoLink = el('input', { value: link, readonly: true, onclick: (ev) => ev.target.select() });
   const fone = telefone ? '55' + telefone.replace(/\D/g, '').replace(/^55/, '') : '';
   return el('div.pilha', campoLink, el('div.linha',
     el('button', { onclick: async () => { await navigator.clipboard.writeText(link).catch(() => campoLink.select()); recado('Link copiado.'); } }, 'Copiar'),
-    el('a.botao', { href: `https://wa.me/${fone}?text=${encodeURIComponent(`${texto}: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp')));
+    el('a.botao', { href: `https://wa.me/${fone}?text=${encodeURIComponent(`${texto}: ${link}`)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'),
+    ...botaoEmail({ link, nome })));
 }
 
 /**
@@ -924,13 +945,13 @@ async function gavetaLinkEntregador(r) {
   const caixaAvulso = el('div');
   const bAvulso = el('button', { onclick: () => agir(bAvulso, async () => {
     const { link } = await api(`/api/rotas/${r.id}/link`, { metodo: 'POST' });
-    caixaAvulso.replaceChildren(blocoLink(link, `Rota ${r.nome} (${dataBR(r.dia)})`, g?.telefone));
+    caixaAvulso.replaceChildren(blocoLink(link, `Rota ${r.nome} (${dataBR(r.dia)})`, g?.telefone, `${r.nome} (${dataBR(r.dia)})`));
     bAvulso.textContent = 'Gerar outro link desta rota';
   }) }, 'Gerar link só desta rota');
   abrirGaveta('Link do entregador', el('div',
     app ? el('div.pilha',
       el('div', el('h3', `Aplicativo de ${g.nome}`), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'É o endereço fixo dele: abre no celular sem senha, pode ser instalado e mostra as rotas liberadas para ele. Esta rota já está lá. Envie uma vez só.')),
-      blocoLink(app, 'Seu aplicativo de entregas', g.telefone))
+      blocoLink(app, 'Seu aplicativo de entregas', g.telefone, g.nome))
       : el('p.aviso', 'Esta rota está sem entregador. Escolha o entregador na tela da rota para usar o aplicativo dele, ou gere abaixo um link só desta rota.'),
     el('div.secao', el('h3', 'Link só desta rota'),
       el('p.suave.pequeno', { style: 'margin:4px 0 12px' }, 'Para quem não usa o aplicativo. Abre sem senha e mostra apenas esta rota. Gerar outro invalida o anterior.'),
@@ -1158,7 +1179,8 @@ Senha: ${r.senha}`;
     el('p.suave.pequeno', 'Senha provisória: vale para o primeiro acesso, quando a pessoa escolhe a dela. Anote ou envie agora: ela não aparece de novo.'),
     el('div.linha',
       el('button', { onclick: async () => { await navigator.clipboard.writeText(texto).catch(() => {}); recado('Copiado.'); } }, 'Copiar'),
-      el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(texto)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp')));
+      el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(texto)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'),
+      ...botaoEmail({ modelo: 'acesso', conta: r.slug, senha: r.senha })));
 }
 async function gavetaContas(aviso = null) {
   const contas = await api('/api/dev/contas');
