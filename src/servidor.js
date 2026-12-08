@@ -1,4 +1,4 @@
-// Servidor do Despacho: painel (sessão por senha da conta), página do entregador (link com código) e API de
+// Servidor do Vapt (antigo Despacho): painel (sessão por senha da conta), página do entregador (link com código) e API de
 // integração (chave da conta). Node puro, sem framework, no mesmo molde do Bistroo.
 import http from 'node:http';
 import path from 'node:path';
@@ -16,7 +16,7 @@ const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
 const PORTA = Number(process.env.PORT || 3400);
 const PROXY = process.env.DESPACHO_PROXY === '1';
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 
 // ── utilidades HTTP ─────────────────────────────────────────────────────────
 // Referrer só com a origem: o mapa (OpenStreetMap) pede um Referer válido, e o código do link do entregador,
@@ -70,9 +70,22 @@ function rota(metodo, caminho, acesso, fn) {
 const numero = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new R.Recusa('Identificador inválido.'); return n; };
 
 // páginas
-rota('GET', '/', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, lerSessao(cookies(c.req).sessao) ? 'painel.html' : 'entrar.html')));
-// aplicativo Android (APK gerado com o Bubblewrap a partir deste site; a chave fica fora do repositório)
-rota('GET', '/Despacho.apk', 'aberto', (c) => { c.res.setHeader('Content-Disposition', 'attachment; filename="Despacho.apk"'); return arquivo(c.res, path.join(PUBLICO, 'Despacho.apk')); });
+// Raiz: com sessão abre o painel; sem sessão, a página de apresentação do Vapt (com o botão Entrar).
+const comSessao = (c) => Boolean(lerSessao(cookies(c.req).sessao));
+const redirecionar = (res, para) => { res.writeHead(302, { ...CABECALHOS, Location: para, 'Cache-Control': 'no-store' }); res.end(); };
+rota('GET', '/', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, comSessao(c) ? 'painel.html' : 'landing.html')));
+rota('GET', '/painel', 'aberto', (c) => comSessao(c) ? arquivo(c.res, path.join(PUBLICO, 'painel.html')) : redirecionar(c.res, '/entrar'));
+rota('GET', '/entrar', 'aberto', (c) => comSessao(c) ? redirecionar(c.res, '/painel') : arquivo(c.res, path.join(PUBLICO, 'entrar.html')));
+// aplicativo Android (APK gerado com o Bubblewrap a partir deste site; a chave fica fora do repositório).
+// O APK abre o endereço do qual foi gerado: cada endereço tem o seu, posto em public/ na hora da publicação.
+rota('GET', '/Vapt.apk', 'aberto', (c) => {
+  const apk = path.join(PUBLICO, 'Vapt.apk');
+  if (!existsSync(apk)) throw new R.Recusa('Aplicativo ainda não disponível.', 404);
+  c.res.setHeader('Content-Disposition', 'attachment; filename="Vapt.apk"');
+  return arquivo(c.res, apk);
+});
+rota('GET', '/api/aplicativo', 'aberto', () => ({ apk: existsSync(path.join(PUBLICO, 'Vapt.apk')) }));
+rota('GET', '/Despacho.apk', 'aberto', (c) => redirecionar(c.res, '/Vapt.apk'));
 // link de instalação do painel (Android e iPhone): o que se manda para quem coordena
 rota('GET', '/instalar', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'instalar.html')));
 rota('GET', '/e/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'entregador.html')));
@@ -88,18 +101,18 @@ function manifesto(res, inicio, nome, curto) {
   res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
   res.end(JSON.stringify({
     id: inicio, name: nome, short_name: curto, lang: 'pt-BR', display: 'standalone', orientation: 'portrait',
-    start_url: inicio, scope: '/', background_color: '#ffffff', theme_color: '#ffffff',
+    start_url: inicio, scope: '/', background_color: '#ffffff', theme_color: '#ffffff', description: 'Vapt: rotas e entregas, da Sort Tecnologia.',
     icons: [{ src: '/assets/icone-192.png', sizes: '192x192', type: 'image/png' }, { src: '/assets/icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
   }));
 }
 // Painel da central instalado no celular de quem coordena. Nome diferente do aplicativo do entregador: quem
 // entrega e coordena (o caso da IMAGO) fica com os dois na tela inicial e precisa distinguir.
-rota('GET', '/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, '/', 'Despacho Central', 'Central'));
-rota('GET', '/m/:codigo/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, `/m/${c.p.codigo}`, 'Despacho Entregador', 'Entregas'));
+rota('GET', '/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, '/painel', 'Vapt Central', 'Vapt Central'));
+rota('GET', '/m/:codigo/manifesto.webmanifest', 'aberto', (c) => manifesto(c.res, `/m/${c.p.codigo}`, 'Vapt Entrega', 'Vapt Entrega'));
 // rota aberta pelo link avulso: o atalho abre direto aquela rota; aberta pelo aplicativo, instala o aplicativo
 rota('GET', '/e/:codigo/manifesto.webmanifest', 'aberto', (c) => {
   const app = CODIGO_APP.exec(c.p.codigo);
-  if (app) manifesto(c.res, `/m/${app[1]}`, 'Despacho Entregador', 'Entregas');
+  if (app) manifesto(c.res, `/m/${app[1]}`, 'Vapt Entrega', 'Vapt Entrega');
   else manifesto(c.res, `/e/${c.p.codigo}`, 'Rota de entregas', 'Rota');
 });
 // Aplicativo Android (APK que abre o sistema por dentro): o Android só tira a barra de endereço se o site declarar
@@ -589,7 +602,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (nova.length) console.log('Conta "developer" criada com a senha de DESPACHO_DEV_SENHA. A variável pode ser apagada.');
     }
     const b = await conferirBanco();
-    servidor.listen(PORTA, () => console.log(`Despacho em http://localhost:${PORTA} (banco: ${b.papel}, ${b.contas} conta(s))`));
+    servidor.listen(PORTA, () => console.log(`Vapt em http://localhost:${PORTA} (banco: ${b.papel}, ${b.contas} conta(s))`));
   } catch (e) {
     console.error(`Não consegui conectar ao banco: ${e.message}\nRode "npm run banco:local" (Postgres ligado) ou confira DESPACHO_DB_APP.`);
     process.exit(1);

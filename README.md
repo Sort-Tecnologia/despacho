@@ -1,4 +1,7 @@
-# Despacho
+# Vapt (antigo Despacho)
+
+Produto da Sort Tecnologia. Endereço oficial: https://vapt.sortecnologia.com.br. A raiz mostra a página de
+apresentação (`public/landing.html`) para quem não entrou; `/entrar` é a entrada e `/painel` o painel.
 
 Sistema de entregas: lista do ano, cadastro de locais, rotas e comprovante. Nasceu para a entrega anual de
 vinhos da IMAGO aos médicos solicitantes e foi desenhado para servir também a entregas de restaurante (Bistroo).

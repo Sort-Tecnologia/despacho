@@ -19,7 +19,7 @@ const caixaInstalar = el('div');
 addEventListener('beforeinstallprompt', (ev) => {
   ev.preventDefault();
   convite = ev;
-  caixaInstalar.replaceChildren(el('div.cartao.entre', el('p.suave.pequeno', { style: 'flex:1;min-width:160px' }, doApp ? 'Deixe o Despacho na tela inicial do celular.' : 'Deixe a rota na tela inicial do celular, como um aplicativo.'),
+  caixaInstalar.replaceChildren(el('div.cartao.entre', el('p.suave.pequeno', { style: 'flex:1;min-width:160px' }, doApp ? 'Deixe o Vapt na tela inicial do celular.' : 'Deixe a rota na tela inicial do celular, como um aplicativo.'),
     el('button', { onclick: async () => { convite.prompt(); await convite.userChoice; convite = null; caixaInstalar.replaceChildren(); } }, icone('celular'), 'Instalar')));
 });
 addEventListener('appinstalled', () => caixaInstalar.replaceChildren());

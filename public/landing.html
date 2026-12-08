@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="only light">
+  <title>Vapt · Rotas e entregas sem complicação</title>
+  <meta name="description" content="Suba a lista, o Vapt acha os endereços no mapa, monta as rotas e manda para o celular de cada entregador. Acompanhe ao vivo e saiba quem recebeu.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="author" content="Sort Tecnologia">
+  <meta name="publisher" content="Sort Tecnologia">
+  <meta property="og:title" content="Vapt · Rotas e entregas sem complicação">
+  <meta property="og:description" content="Da lista à porta: rotas prontas, entregador guiado e comprovante de quem recebeu.">
+  <meta property="og:image" content="/assets/icone-512.png">
+  <link rel="icon" href="/assets/icone.svg">
+  <link rel="apple-touch-icon" href="/assets/icone-192.png">
+  <link rel="preload" href="/assets/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/estilo.css">
+  <style>
+    /* Página pública do Vapt. Sem números inventados nem clientes citados: só o que o sistema faz, com prints reais
+       tirados da conta de demonstração (nomes fictícios). */
+    body { font-size: 17px; overflow-x: hidden; }
+    html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+    .larg { width: min(1180px, 100% - 40px); margin-inline: auto; }
+    section { padding: 96px 0; }
+    .olho { display: inline-block; font-weight: 600; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--marca-texto); margin-bottom: 14px; }
+    h2 { font-size: clamp(30px, 3.6vw, 46px); line-height: 1.08; letter-spacing: -0.035em; font-weight: 700; }
+    .lead { color: var(--suave); font-size: 19px; margin-top: 16px; max-width: 56ch; line-height: 1.55; }
+    .centro { text-align: center; } .centro .lead { margin-inline: auto; }
+    .bt { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 26px; border-radius: 999px; font-weight: 700; font-size: 16px; text-decoration: none; border: 1.5px solid transparent; transition: transform .15s, box-shadow .15s, background .15s; }
+    .bt.cheio { background: var(--marca); color: var(--sobre-marca); box-shadow: 0 10px 26px rgba(255, 92, 26, .35); }
+    .bt.cheio:hover { background: var(--marca-forte); transform: translateY(-1px); }
+    .bt.linha { border-color: var(--linha-forte); color: var(--tinta); background: #fff; }
+    .bt.linha:hover { border-color: var(--tinta); }
+    .bt.escuro { background: var(--tinta); color: #fff; }
+    .bt.escuro:hover { transform: translateY(-1px); }
+
+    /* topo */
+    .topo-site { position: sticky; top: 0; z-index: 30; background: rgba(255, 255, 255, .9); backdrop-filter: blur(12px); border-bottom: 1px solid transparent; transition: border-color .2s; }
+    .topo-site.rolou { border-color: var(--linha); }
+    .topo-site .larg { display: flex; align-items: center; gap: 24px; height: 72px; }
+    .topo-site .logo { font-size: 27px; }
+    .topo-site .logo svg { width: 34px; height: 34px; }
+    .topo-site nav { display: flex; gap: 4px; margin-left: auto; align-items: center; }
+    .topo-site nav a.ir { color: var(--tinta); text-decoration: none; font-weight: 500; padding: 8px 14px; border-radius: 10px; font-size: 16px; }
+    .topo-site nav a.ir:hover { background: var(--faixa); }
+    .topo-site .bt { min-height: 42px; padding: 0 20px; font-size: 15px; margin-left: 8px; }
+
+    /* abertura */
+    .abertura { position: relative; padding: 64px 0 40px; overflow: hidden; }
+    .abertura::before { content: ""; position: absolute; inset: -30% -10% auto 40%; height: 120%; background: radial-gradient(closest-side, rgba(255, 176, 46, .28), rgba(255, 92, 26, .12) 55%, transparent); z-index: -1; }
+    .abertura .larg { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+    .abertura h1 { font-size: clamp(44px, 6vw, 84px); line-height: .98; letter-spacing: -0.05em; font-weight: 750; }
+    .abertura h1 .vapt { background: linear-gradient(100deg, #ffb02e, #ff5c1a 60%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: .06em; }
+    .abertura .lead { font-size: clamp(18px, 1.6vw, 22px); margin-top: 24px; max-width: 30em; }
+    .abertura .acoes { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 34px; }
+    .garantias { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 30px; color: var(--suave); font-size: 15px; }
+    .garantias span { display: inline-flex; align-items: center; gap: 8px; }
+    .garantias svg { width: 18px; height: 18px; stroke: var(--ok); fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* aparelhos com prints reais */
+    .cena { position: relative; min-height: 600px; }
+    .tela-pc { position: absolute; right: 0; top: 24px; width: 100%; max-width: 640px; border-radius: 14px; border: 1px solid var(--linha); background: #fff; box-shadow: 0 30px 70px rgba(13, 4, 34, .18); overflow: hidden; }
+    .tela-pc .barra-pc { height: 28px; background: var(--faixa); border-bottom: 1px solid var(--linha); display: flex; gap: 6px; align-items: center; padding: 0 12px; }
+    .tela-pc .barra-pc i { width: 10px; height: 10px; border-radius: 50%; background: var(--linha-forte); }
+    .tela-pc img { display: block; width: 100%; height: auto; }
+    .celular { position: absolute; left: -6%; bottom: 0; width: 214px; border-radius: 34px; padding: 9px; background: var(--tinta); box-shadow: 0 30px 60px rgba(13, 4, 34, .35); }
+    .celular img { display: block; width: 100%; height: auto; border-radius: 26px; }
+
+    /* faixa de chamada */
+    .faixa-vapt { background: var(--tinta); color: #fff; padding: 26px 0; overflow: hidden; }
+    .faixa-vapt .larg { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; font-weight: 600; font-size: 18px; }
+    .faixa-vapt span { display: inline-flex; gap: 12px; align-items: center; }
+    .faixa-vapt b { color: #ffb02e; font-weight: 700; }
+
+    /* passos */
+    .passos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-top: 56px; counter-reset: passo; }
+    .passos li { list-style: none; border: 1px solid var(--linha); border-radius: 20px; padding: 26px 22px; position: relative; background: #fff; }
+    .passos li::before { counter-increment: passo; content: counter(passo); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(135deg, #ffb02e, #ff5c1a); color: var(--tinta); font-weight: 750; font-size: 20px; margin-bottom: 18px; }
+    .passos h3 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+    .passos p { color: var(--suave); margin-top: 8px; font-size: 16px; }
+    .passos { padding: 0; }
+
+    /* blocos com print */
+    .bloco { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
+    .bloco.inverte .texto { order: 2; }
+    .bloco ul { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 16px; }
+    .bloco li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; font-size: 17px; }
+    .bloco li svg { width: 24px; height: 24px; stroke: var(--marca-texto); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
+    .bloco li b { display: block; font-weight: 650; }
+    .bloco li span { color: var(--suave); font-size: 16px; }
+    .vitrine { background: var(--faixa); border-radius: 28px; padding: 36px; display: grid; place-items: center; position: relative; overflow: hidden; }
+    .vitrine.laranja { background: linear-gradient(150deg, #fff3e3, #ffe2cf); }
+    .vitrine .celular { position: static; width: min(270px, 80%); }
+    .vitrine .tela-pc { position: static; width: 100%; }
+    .cinza { background: var(--faixa); }
+
+    /* para quem */
+    .usos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 52px; }
+    .uso { border-radius: 22px; padding: 30px 26px; background: #fff; border: 1px solid var(--linha); }
+    .uso h3 { font-size: 21px; font-weight: 650; letter-spacing: -0.02em; margin-top: 18px; }
+    .uso p { color: var(--suave); margin-top: 8px; font-size: 16px; }
+    .uso .ic-uso { width: 48px; height: 48px; border-radius: 14px; background: var(--marca-clara); display: grid; place-items: center; }
+    .uso .ic-uso svg { width: 26px; height: 26px; stroke: var(--marca-texto); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* chamada final */
+    .final { background: var(--tinta); color: #fff; border-radius: 32px; padding: 72px 48px; text-align: center; position: relative; overflow: hidden; }
+    .final::after { content: ""; position: absolute; width: 520px; height: 520px; right: -160px; bottom: -280px; background: radial-gradient(closest-side, rgba(255, 92, 26, .55), transparent); }
+    .final h2 { color: #fff; position: relative; z-index: 1; }
+    .final p { color: #cfc8de; font-size: 19px; margin: 16px auto 0; max-width: 46ch; position: relative; z-index: 1; }
+    .final .acoes { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 34px; position: relative; z-index: 1; }
+    .final .bt.linha { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
+    .final .bt.linha:hover { border-color: #fff; }
+
+    footer.rodape { padding: 48px 0 56px; }
+    footer.rodape .larg { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; color: var(--suave); font-size: 15px; }
+    footer.rodape a.sort { display: inline-flex; align-items: center; gap: 12px; color: var(--suave); text-decoration: none; }
+    footer.rodape a.sort img { height: 34px; }
+    footer.rodape a.sort:hover { color: var(--tinta); }
+
+    @media (max-width: 960px) {
+      section { padding: 72px 0; }
+      .abertura .larg, .bloco { grid-template-columns: 1fr; gap: 40px; }
+      .bloco.inverte .texto { order: 0; }
+      .cena { min-height: 0; padding: 0 0 40px 60px; }
+      .tela-pc { position: relative; width: 100%; top: 0; }
+      .celular { width: 168px; left: 0; bottom: 0; border-radius: 26px; padding: 7px; }
+      .celular img { border-radius: 20px; }
+      .passos, .usos { grid-template-columns: 1fr 1fr; }
+      .topo-site nav a.ir { display: none; }
+    }
+    @media (max-width: 600px) {
+      .passos, .usos { grid-template-columns: 1fr; }
+      .vitrine { padding: 22px; border-radius: 22px; }
+      .final { padding: 52px 22px; border-radius: 24px; }
+      .faixa-vapt .larg { font-size: 16px; justify-content: flex-start; }
+      .topo-site .bt.linha { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .bt { transition: none; } }
+  </style>
+</head>
+<body>
+  <header class="topo-site" id="topo">
+    <div class="larg">
+      <a class="logo" href="/" aria-label="Vapt, início"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vapt-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5c1a"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vapt-g)"/><path d="M12.6 11.2l4.6 10.3 6.3-14.4" fill="none" stroke="#0d0422" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.6 13.4h4.2M7.2 18h3.4" stroke="#0d0422" stroke-width="2.5" stroke-linecap="round"/></svg>vapt</a>
+      <nav>
+        <a class="ir" href="#como">Como funciona</a>
+        <a class="ir" href="#entregador">Entregador</a>
+        <a class="ir" href="#central">Central</a>
+        <a class="bt linha" href="/entrar">Entrar</a>
+        <a class="bt cheio" href="#contato">Quero usar</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="larga">
+    <section class="abertura">
+      <div class="larg">
+        <div>
+          <span class="olho">Rotas e entregas</span>
+          <h1>Da lista à porta, <span class="vapt">vapt-vupt.</span></h1>
+          <p class="lead">Suba a lista de quem vai receber. O Vapt acha os endereços no mapa, monta as rotas, manda cada uma para o celular do entregador e mostra tudo ao vivo, até o nome de quem recebeu.</p>
+          <div class="acoes">
+            <a class="bt cheio" href="#contato">Quero usar o Vapt</a>
+            <a class="bt linha" href="#como">Ver como funciona</a>
+          </div>
+          <div class="garantias">
+            <span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Rotas pelas ruas, não em linha reta</span>
+            <span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Funciona sem sinal</span>
+            <span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Android e iPhone</span>
+          </div>
+        </div>
+        <div class="cena" aria-hidden="true">
+          <div class="tela-pc"><div class="barra-pc"><i></i><i></i><i></i></div><img src="/assets/landing/central-rota.png" alt="" width="1280" height="1000"></div>
+          <div class="celular"><img src="/assets/landing/entregador.png" alt="" width="390" height="800"></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="faixa-vapt">
+      <div class="larg">
+        <span><b>1</b> lista</span>
+        <span><b>→</b> pontos no mapa</span>
+        <span><b>→</b> rotas prontas</span>
+        <span><b>→</b> entregue, com comprovante</span>
+      </div>
+    </div>
+
+    <section id="como">
+      <div class="larg">
+        <div class="centro">
+          <span class="olho">Como funciona</span>
+          <h2>Quatro passos, nenhuma planilha de rota.</h2>
+          <p class="lead">Feito para quem precisa entregar muita coisa em muitos endereços: presentes de fim de ano, kits, documentos, material de campanha.</p>
+        </div>
+        <ol class="passos">
+          <li><h3>Suba a lista</h3><p>Uma planilha com nome e endereço basta. Quem já recebeu antes chega com o endereço conhecido.</p></li>
+          <li><h3>O Vapt acha no mapa</h3><p>Cada endereço vira um ponto. Vários destinatários no mesmo prédio viram uma parada só.</p></li>
+          <li><h3>Rotas em um toque</h3><p>Divide por região, ordena pelo caminho de carro e respeita o horário de cada local. Reparte entre os entregadores.</p></li>
+          <li><h3>Entregou, registrou</h3><p>O entregador marca quem recebeu, tira foto e segue para a próxima. A central vê na hora.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="entregador" class="cinza">
+      <div class="larg bloco">
+        <div class="texto">
+          <span class="olho">Para quem entrega</span>
+          <h2>Abre o app e sabe exatamente para onde ir.</h2>
+          <p class="lead">Sem endereço anotado em papel, sem ligar para a central. A rota aparece sozinha no celular quando é liberada.</p>
+          <ul>
+            <li><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg><div><b>A parada da vez em destaque</b><span>Com Navegar e Waze em um toque, e as próximas logo abaixo.</span></div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><div><b>Registro em segundos</b><span>Entregue, ausente, mudou de endereço. Nome e foto de quem recebeu; um registro vale para o prédio inteiro.</span></div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0120 0M5.5 12a10 10 0 0113 0M9 15.5a5 5 0 016 0"/><path d="M12 19h.01"/></svg><div><b>Sem sinal, sem problema</b><span>O que ele registra fica guardado no celular e sobe sozinho quando a rede volta.</span></div></li>
+          </ul>
+        </div>
+        <div class="vitrine laranja"><div class="celular"><img src="/assets/landing/registrar.png" alt="Tela do entregador registrando a entrega" width="390" height="800" loading="lazy"></div></div>
+      </div>
+    </section>
+
+    <section id="central">
+      <div class="larg bloco inverte">
+        <div class="texto">
+          <span class="olho">Para quem coordena</span>
+          <h2>Cada entregador no mapa, cada parada no relógio.</h2>
+          <p class="lead">A central acompanha o dia inteiro em uma tela: onde está cada um, o que já foi entregue e o que pede atenção.</p>
+          <ul>
+            <li><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><div><b>Previsão de chegada em hora de relógio</b><span>Considera o horário de cada local e avisa quando a rota vai chegar com a porta fechada.</span></div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg><div><b>Alertas que importam</b><span>Rota atrasada, entregador que parou de mandar posição, parada fora do horário.</span></div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15l4-4 3 3 5-6"/></svg><div><b>Cadastro que aprende</b><span>Cada entrega confirma ou corrige o endereço. Na próxima campanha a lista já chega pronta.</span></div></li>
+          </ul>
+        </div>
+        <div class="vitrine"><div class="tela-pc"><div class="barra-pc"><i></i><i></i><i></i></div><img src="/assets/landing/central-ao-vivo.png" alt="Central acompanhando as rotas ao vivo no mapa" width="1280" height="1000" loading="lazy"></div></div>
+      </div>
+    </section>
+
+    <section class="cinza">
+      <div class="larg">
+        <div class="centro">
+          <span class="olho">Para quem é</span>
+          <h2>Entrega própria, organizada.</h2>
+        </div>
+        <div class="usos">
+          <div class="uso"><div class="ic-uso"><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z"/></svg></div><h3>Campanhas de presentes</h3><p>Brindes de fim de ano para clientes, parceiros e médicos: centenas de endereços, poucos dias, comprovante de cada um.</p></div>
+          <div class="uso"><div class="ic-uso"><svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg></div><h3>Empresas com entrega própria</h3><p>Documentos, kits e materiais que saem com a equipe da casa, sem depender de aplicativo de terceiros.</p></div>
+          <div class="uso"><div class="ic-uso"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7"/><path d="M21 4v5h-5"/></svg></div><h3>Rotas que se repetem</h3><p>Distribuição semanal ou mensal para os mesmos pontos: o cadastro guarda local, horário e quem costuma receber.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="contato">
+      <div class="larg">
+        <div class="final">
+          <h2>Quer entregar no ritmo do Vapt?</h2>
+          <p>Conte o que você entrega, para quantos endereços e com quantas pessoas. A gente prepara a conta e acompanha a primeira rota com você.</p>
+          <div class="acoes">
+            <a class="bt cheio" href="mailto:contato@sortecnologia.com.br?subject=Quero%20usar%20o%20Vapt">contato@sortecnologia.com.br</a>
+            <a class="bt linha" href="/entrar">Já tenho conta</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="rodape">
+    <div class="larg">
+      <a class="sort" href="https://sortecnologia.com.br" target="_blank" rel="noopener"><img src="/assets/sort-assinatura.svg" alt="Sort Tecnologia" width="99" height="34"><span>Uma solução Sort Tecnologia</span></a>
+      <span>© 2026 Sort Tecnologia</span>
+    </div>
+  </footer>
+  <script>
+    // aberto como aplicativo instalado (atalho antigo na tela inicial): vai direto para a entrada
+    if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) location.replace('/entrar');
+    const topo = document.getElementById('topo');
+    addEventListener('scroll', () => topo.classList.toggle('rolou', scrollY > 8), { passive: true });
+  </script>
+</body>
+</html>

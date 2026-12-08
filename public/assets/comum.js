@@ -9,7 +9,7 @@ export async function api(caminho, { metodo = 'GET', corpo } = {}) {
     throw Object.assign(new Error('Sem conexão com o servidor.'), { semConexao: true });
   }
   const dados = await r.json().catch(() => ({}));
-  if (r.status === 401 && !caminho.startsWith('/api/entrar') && !caminho.startsWith('/api/e/')) { location.href = '/'; throw new Error('Sessão expirada.'); }
+  if (r.status === 401 && !caminho.startsWith('/api/entrar') && !caminho.startsWith('/api/e/')) { location.href = '/entrar'; throw new Error('Sessão expirada.'); }
   if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
   return dados;
 }
@@ -141,8 +141,8 @@ export function lerCoordenada(texto) {
 
 // ── identidade ──────────────────────────────────────────────────────────────
 const noSvg = (texto) => { const t = document.createElement('template'); t.innerHTML = texto; return t.content.firstChild; };
-/** A marca do Despacho (desenho fixo, sem dado de ninguém). */
-export const logo = () => noSvg("<svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><rect width=\"32\" height=\"32\" rx=\"9\" fill=\"#4f46e5\"/><path d=\"M10.5 20.5C10.5 14 21.5 17.5 21.5 12\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.6\" stroke-linecap=\"round\"/><circle cx=\"10.5\" cy=\"22\" r=\"2.7\" fill=\"#fff\"/><circle cx=\"21.5\" cy=\"9.5\" r=\"3\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.6\"/></svg>");
+/** A marca do Vapt (desenho fixo, sem dado de ninguém). */
+export const logo = () => noSvg('<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vapt-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5c1a"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vapt-g)"/><path d="M12.6 11.2l4.6 10.3 6.3-14.4" fill="none" stroke="#0d0422" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.6 13.4h4.2M7.2 18h3.4" stroke="#0d0422" stroke-width="2.5" stroke-linecap="round"/></svg>');
 const ICONES = {
   navegar: '<path d="M3 11l18-8-8 18-2-8z"/>',
   baixar: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/>',

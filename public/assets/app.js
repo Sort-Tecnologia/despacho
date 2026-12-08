@@ -21,7 +21,7 @@ let convite = null;
 const caixaInstalar = el('div');
 function desenharInstalar() {
   if (instalado) return caixaInstalar.replaceChildren();
-  if (convite) return caixaInstalar.replaceChildren(el('div.cartao.pilha', el('div', el('h3', 'Instalar no celular'), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'O Despacho fica na tela inicial e abre direto nas suas rotas.')),
+  if (convite) return caixaInstalar.replaceChildren(el('div.cartao.pilha', el('div', el('h3', 'Instalar no celular'), el('p.suave.pequeno', { style: 'margin-top:4px' }, 'O Vapt fica na tela inicial e abre direto nas suas rotas.')),
     el('button.principal', { onclick: async () => { convite.prompt(); await convite.userChoice; convite = null; desenharInstalar(); } }, icone('celular'), 'Instalar aplicativo')));
   if (iphone) return caixaInstalar.replaceChildren(el('div.cartao.pilha', el('h3', 'Instalar no iPhone'),
     el('p.suave.pequeno', 'No Safari, toque em Compartilhar (o quadrado com a seta para cima) e depois em "Adicionar à Tela de Início".')));

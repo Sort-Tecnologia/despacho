@@ -9,6 +9,7 @@
   <meta name="theme-color" content="#ffffff">
   <title>Acompanhar entrega</title>
   <link rel="stylesheet" href="/assets/leaflet/leaflet.css">
+  <link rel="preload" href="/assets/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/estilo.css">
   <style>
     main { max-width: 520px; padding-top: 22px; }
@@ -83,7 +84,7 @@
       setTimeout(() => mapa.invalidateSize(), 60);
       if (d.posicao) {
         if (pinoEntregador) pinoEntregador.setLatLng([d.posicao.lat, d.posicao.lng]);
-        else pinoEntregador = L.marker([d.posicao.lat, d.posicao.lng], { icon: pino('entregador', '#101828', (d.entregador ?? 'E').charAt(0)), zIndexOffset: 1000 }).addTo(mapa);
+        else pinoEntregador = L.marker([d.posicao.lat, d.posicao.lng], { icon: pino('entregador', '#0d0422', (d.entregador ?? 'E').charAt(0)), zIndexOffset: 1000 }).addTo(mapa);
         if (d.destino) mapa.fitBounds(L.latLngBounds([[d.posicao.lat, d.posicao.lng], [d.destino.lat, d.destino.lng]]).pad(0.3), { animate: false, maxZoom: 16 });
         else mapa.setView([d.posicao.lat, d.posicao.lng]);
       }

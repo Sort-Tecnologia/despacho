@@ -1,4 +1,4 @@
-// Painel do Despacho: Início (o que falta fazer), Entregas, Locais e Rotas.
+// Painel do Vapt: Início (o que falta fazer), Entregas, Locais e Rotas.
 import { api, el, recado, agir, dataBR, horaBR, plural, situacao, DESFECHOS, lerCoordenada, linksGoogle, kmTexto, tempoTexto, haQuanto, distanciaTexto, horaMin, minDaHora, horariosTexto, icone, distanciaKm } from '/assets/comum.js';
 
 const E = { ops: [], op: null, aba: 'inicio', filtro: '', busca: '', filtroLocais: 'com', rota: null, vistas: {}, aoPosicao: null };
@@ -40,7 +40,7 @@ async function carregarOperacoes(escolher) {
 }
 document.getElementById('operacao').addEventListener('change', (ev) => { E.op = Number(ev.target.value); localStorage.setItem('despacho.op', E.op); irPara('inicio'); });
 document.getElementById('abas').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) irPara(b.dataset.aba, { filtro: '', busca: '' }); });
-const sair = async () => { await api('/api/sair', { metodo: 'POST' }); location.href = '/'; };
+const sair = async () => { await api('/api/sair', { metodo: 'POST' }); location.href = '/entrar'; };
 document.getElementById('nova-operacao').addEventListener('click', () => gavetaNovaOperacao());
 
 function gavetaNovaOperacao() {
@@ -62,7 +62,7 @@ function telaSemOperacao() {
 }
 
 // ── Início ──────────────────────────────────────────────────────────────────
-// O painel também se instala no celular (abre em tela cheia, com ícone "Central"). No Android e no computador o
+// O painel também se instala no celular (abre em tela cheia, com ícone "Vapt Central"). No Android e no computador o
 // navegador oferece a instalação e o cartão mostra o botão; no iPhone não há convite, então o cartão ensina o
 // caminho. Já instalado, o cartão some.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* sem service worker: só não instala em alguns navegadores */ });
@@ -75,7 +75,7 @@ function cartaoInstalar() {
   const celular = matchMedia('(pointer: coarse)').matches;
   const iphone = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const fechar = el('button.liso.suave.pequeno', { onclick: (ev) => { localStorage.setItem('despacho.instalar.fechado', '1'); ev.currentTarget.closest('.cartao').remove(); } }, 'Agora não');
-  const texto = conviteInstalar ? 'O painel fica na tela inicial com o nome "Central" e abre direto, sem barra do navegador.'
+  const texto = conviteInstalar ? 'O painel fica na tela inicial com o nome "Vapt Central" e abre direto, sem barra do navegador.'
     : iphone ? 'No Safari, toque em Compartilhar (o quadrado com a seta para cima) e depois em "Adicionar à Tela de Início".'
     : celular ? 'No menu do navegador (os três pontinhos), toque em "Instalar aplicativo" ou "Adicionar à tela inicial".'
     : `Abra ${location.origin}/instalar no celular: a página mostra o passo a passo do Android e do iPhone.`;
@@ -370,13 +370,13 @@ async function telaLocais() {
     const caixa = el('div.mapa.grande');
     tela.replaceChildren(el('div.pilha', cabecalho,
       el('div.entre', el('p.suave.pequeno', `${plural(comPonto.length, 'local', 'locais')} no mapa${semPonto ? `, ${semPonto} sem ponto (aparecem só na lista)` : ''}`),
-        el('div.legenda', el('span', el('i', { style: 'background:#101828' }), 'Partida'), el('span', el('i', { style: 'background:#4f46e5' }), 'Ponto certo'), el('span', el('i.aproximado', { style: 'background:#b54708' }), 'Ponto aproximado'))),
+        el('div.legenda', el('span', el('i', { style: `background:${LARANJA}` }), 'Partida'), el('span', el('i', { style: `background:${TINTA}` }), 'Ponto certo'), el('span', el('i.aproximado', { style: 'background:#b54708' }), 'Ponto aproximado'))),
       caixa));
     if (!comPonto.length) { caixa.replaceWith(el('div.lista', el('div.vazio', 'Nenhum local com ponto neste filtro.'))); return; }
     const mapa = mapaBase(caixa, [0, 0], 13);
     const itens = comPonto.map((l) => {
       const total = l.pendentes + l.em_rota;
-      const m = L.marker([l.lat, l.lng], { icon: pino(l.partida ? 'S' : total || '', l.partida ? '#101828' : l.ponto_aproximado ? '#b54708' : '#4f46e5', l.ponto_aproximado) })
+      const m = L.marker([l.lat, l.lng], { icon: pino(l.partida ? 'S' : total || '', l.partida ? LARANJA : l.ponto_aproximado ? '#b54708' : TINTA, l.ponto_aproximado) })
         .bindTooltip(`${l.nome}${total ? ` · ${plural(total, 'entrega', 'entregas')}` : ''}${l.ponto_aproximado ? ' · ponto aproximado' : ''}`)
         .on('click', () => gavetaLocal(l, todos)).addTo(mapa);
       return { marcador: m, lat: l.lat, lng: l.lng };
@@ -408,8 +408,14 @@ function mapaBase(caixa, centro, zoom = 14) {
 }
 // Pino redondo com número. Ponto aproximado ganha contorno tracejado, para se ver no mapa o que é estimativa.
 // `pequeno`: sem número, para mapas com muitos pinos (a visão geral das rotas).
-const pino = (texto, cor = '#4f46e5', aproximado = false, pequeno = false) => L.divIcon({ className: '', iconSize: pequeno ? [18, 18] : [28, 28], iconAnchor: pequeno ? [9, 9] : [14, 14],
-  html: `<div class="pino${aproximado ? ' aproximado' : ''}${pequeno ? ' pequeno' : ''}" style="background:${cor}">${texto}</div>` });
+// Cores do mapa: pinos na tinta da Sort, caminho e saída no laranja Vapt. Número escuro sobre cor clara.
+const TINTA = '#0d0422', LARANJA = '#ff5c1a';
+function corTexto(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? TINTA : '#fff';
+}
+const pino = (texto, cor = TINTA, aproximado = false, pequeno = false) => L.divIcon({ className: '', iconSize: pequeno ? [18, 18] : [28, 28], iconAnchor: pequeno ? [9, 9] : [14, 14],
+  html: `<div class="pino${aproximado ? ' aproximado' : ''}${pequeno ? ' pequeno' : ''}" style="background:${cor};color:${corTexto(cor)}">${texto}</div>` });
 /**
  * Enquadra o mapa. Na primeira vez usa os limites dados; depois que a pessoa mexeu no mapa, um redesenho da mesma
  * tela (chega um aviso ao vivo) volta para onde ela estava, em vez de pular de novo para o enquadramento inicial.
@@ -424,7 +430,7 @@ function enquadrar(mapa, chave, limites) {
 const pinoEntregador = (cor, letra) => L.divIcon({ className: '', iconSize: [32, 32], iconAnchor: [16, 16],
   html: `<div class="pino entregador" style="background:${cor}">${letra}</div>` });
 const inicial = (nome) => (nome ?? 'E').trim().charAt(0).toUpperCase() || 'E';
-const CORES_ROTA = ['#4f46e5', '#e11d48', '#059669', '#d97706', '#0891b2', '#9333ea', '#db2777', '#475569'];
+const CORES_ROTA = [LARANJA, '#e11d48', '#059669', '#d97706', '#0891b2', '#9333ea', '#db2777', '#475569'];
 
 /**
  * Pinos no mesmo lugar (vários locais no mesmo prédio) ou colados um no outro ficam em leque em volta do ponto,
@@ -613,7 +619,7 @@ async function telaRotas() {
   const itens = [], todosPontos = [];
   const nomes = new Map(rotas.map((r) => [r.id, r.nome]));
   if (geral.partida) {
-    const m = L.marker([geral.partida.lat, geral.partida.lng], { icon: pino('S', '#101828'), zIndexOffset: -100 }).bindTooltip(`Saída: ${geral.partida.nome}`).addTo(mapa);
+    const m = L.marker([geral.partida.lat, geral.partida.lng], { icon: pino('S', LARANJA), zIndexOffset: -100 }).bindTooltip(`Saída: ${geral.partida.nome}`).addTo(mapa);
     itens.push({ marcador: m, lat: geral.partida.lat, lng: geral.partida.lng });
   }
   for (const id of ids) {
@@ -912,8 +918,8 @@ async function telaRota(id) {
         el('span.etiqueta' + (e.estado === 'entregue' ? '.ok' : e.estado === 'falhou' ? '.erro' : ''), e.estado === 'entregue' ? 'Entregue' : e.estado === 'falhou' ? DESFECHOS[e.desfecho] : 'A entregar'))),
       p.tentativas.map((t) => el('div.entrega', el('div.corpo', el('div.suave', t.nome), t.observacao ? el('div.suave.pequeno', t.observacao) : null), el('span.etiqueta.alerta', DESFECHOS[t.desfecho]))))))),
     el('div.palco', caixaMapa,
-      el('div.sobre.legenda', el('span', el('i', { style: 'background:#101828' }), 'Saída'), el('span', el('i', { style: 'background:#4f46e5' }), 'A entregar'), el('span', el('i', { style: 'background:#067647' }), 'Concluída'),
-        r.paradas.some((p) => p.ponto_aproximado) ? el('span', el('i.aproximado', { style: 'background:#4f46e5' }), 'Ponto aproximado') : null))));
+      el('div.sobre.legenda', el('span', el('i', { style: `background:${LARANJA}` }), 'Saída'), el('span', el('i', { style: `background:${TINTA}` }), 'A entregar'), el('span', el('i', { style: 'background:#067647' }), 'Concluída'),
+        r.paradas.some((p) => p.ponto_aproximado) ? el('span', el('i.aproximado', { style: `background:${TINTA}` }), 'Ponto aproximado') : null))));
 
   const pontos = r.paradas.filter((p) => p.lat != null);
   if (!pontos.length && !r.partida) { caixaMapa.parentNode.replaceChildren(el('div.vazio', 'Nenhuma parada desta rota tem ponto no mapa.')); return; }
@@ -921,14 +927,14 @@ async function telaRota(id) {
   const caminho = [], itens = [];
   if (r.partida) {
     caminho.push([r.partida.lat, r.partida.lng]);
-    const m = L.marker(caminho[0], { icon: pino('S', '#101828'), zIndexOffset: -100 }).bindTooltip(`Saída: ${r.partida.nome}`).addTo(mapa);
+    const m = L.marker(caminho[0], { icon: pino('S', LARANJA), zIndexOffset: -100 }).bindTooltip(`Saída: ${r.partida.nome}`).addTo(mapa);
     itens.push({ marcador: m, lat: r.partida.lat, lng: r.partida.lng });
   }
   r.paradas.forEach((p, i) => {
     if (p.lat == null) return;
     caminho.push([p.lat, p.lng]);
     const feita = p.entregas.every((e) => e.estado !== 'em_rota');
-    const m = L.marker([p.lat, p.lng], { icon: pino(i + 1, feita ? '#067647' : '#4f46e5', p.ponto_aproximado) })
+    const m = L.marker([p.lat, p.lng], { icon: pino(i + 1, feita ? '#067647' : TINTA, p.ponto_aproximado) })
       .bindTooltip(`${i + 1}. ${p.nome} · ${plural(p.entregas.length, 'entrega', 'entregas')}${p.ponto_aproximado ? ' · ponto aproximado' : ''}`)
       .on('click', () => { const cartao = document.getElementById(`parada-${i}`); cartao.scrollIntoView({ behavior: 'smooth', block: 'center' }); cartao.classList.add('destaque'); setTimeout(() => cartao.classList.remove('destaque'), 1800); })
       .addTo(mapa);
@@ -936,8 +942,8 @@ async function telaRota(id) {
     itens.push({ marcador: m, lat: p.lat, lng: p.lng });
   });
   // com trajeto por ruas, a linha segue as ruas; sem ele, liga os pontos em reta tracejada
-  if (r.trajeto?.length) L.polyline(r.trajeto, { color: '#4f46e5', weight: 4, opacity: .75 }).addTo(mapa);
-  else L.polyline(caminho, { color: '#4f46e5', weight: 3, opacity: .6, dashArray: '6 6' }).addTo(mapa);
+  if (r.trajeto?.length) L.polyline(r.trajeto, { color: LARANJA, weight: 5, opacity: .85 }).addTo(mapa);
+  else L.polyline(caminho, { color: LARANJA, weight: 3, opacity: .7, dashArray: '6 6' }).addTo(mapa);
   enquadrar(mapa, `rota:${id}`, L.latLngBounds([...caminho, ...(r.trajeto ?? [])]).pad(0.12));
   espalhar(mapa, itens);
   // entregador no mapa: aparece quando ele compartilha a posição e anda sozinho a cada posição nova
@@ -946,7 +952,7 @@ async function telaRota(id) {
     if (pos.rota_id != null && pos.rota_id !== id) return;
     const dica = `${r.entregador ?? 'Entregador'} · posição ${haQuanto(pos.em)}`;
     if (entregadorNoMapa) entregadorNoMapa.setLatLng([pos.lat, pos.lng]).setTooltipContent(dica);
-    else entregadorNoMapa = L.marker([pos.lat, pos.lng], { icon: pinoEntregador('#101828', inicial(r.entregador)), zIndexOffset: 2000 }).bindTooltip(dica).addTo(mapa);
+    else entregadorNoMapa = L.marker([pos.lat, pos.lng], { icon: pinoEntregador(TINTA, inicial(r.entregador)), zIndexOffset: 2000 }).bindTooltip(dica).addTo(mapa);
     const texto = document.getElementById('posicao-texto');
     if (texto) texto.textContent = `Entregador no mapa, posição ${haQuanto(pos.em)}.`;
   };
@@ -1008,7 +1014,7 @@ setInterval(() => {
 // ── Contas (só a conta de desenvolvedor vê) ─────────────────────────────────
 // Cria a conta de outra pessoa ou empresa e gera senha nova para quem esqueceu. A senha aparece uma vez só.
 function caixaSenha(r, titulo) {
-  const texto = `Despacho: ${location.origin}
+  const texto = `Vapt: ${location.origin}/entrar
 Conta: ${r.slug}
 Senha: ${r.senha}`;
   return el('div.cartao.pilha', { style: 'margin-bottom:14px;border-color:var(--marca)' },

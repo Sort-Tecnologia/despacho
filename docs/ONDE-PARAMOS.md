@@ -1,5 +1,19 @@
 # Onde paramos
 
+## 08/12/2026: virou Vapt, produto da Sort
+
+- Repositório transferido para `Sort-Tecnologia/despacho` (privado).
+- Nome **Vapt**, escolhido pelo Davi (endereço `vapt.sortecnologia.com.br`). Identidade: fonte Outfit (hospedada
+  em `public/assets`), tinta da Sort `#0d0422`, laranja Vapt `#ff5c1a` (da onda amarelo-laranja da Sort) com texto
+  escuro em cima, ícone "V" de visto com traços de velocidade. Pinos do mapa na tinta, caminho e saída em laranja.
+- Landing na raiz (`public/landing.html`) com prints reais da conta de demonstração (`public/assets/landing`,
+  regerar com `node testes/telas.mjs` e copiar 12, 13, 19 e 20). Contato: contato@sortecnologia.com.br.
+- Rotas: `/` (landing ou painel, conforme a sessão), `/entrar`, `/painel`; "Vapt Central" e "Vapt Entrega" na tela
+  inicial do celular. APK antigo saiu do repositório; `/Vapt.apk` só existe depois de gerado para o endereço novo.
+- Falta: DNS + serviços no EasyPanel da Sort (Davi), decidir se os dados de `despacho.imagoradiologia.cloud` vêm
+  junto, gerar o APK novo, e a catalogação dos nomes de médicos (escopo a definir).
+
+
 Atualizado em 28/11/2026. Leia isto antes de retomar.
 
 ## Em uma frase

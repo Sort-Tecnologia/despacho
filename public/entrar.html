@@ -6,17 +6,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="only light">
   <meta name="theme-color" content="#ffffff">
-  <title>Entrar · Despacho</title>
+  <title>Entrar · Vapt</title>
   <link rel="manifest" href="/manifesto.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icone-192.png">
-  <meta name="apple-mobile-web-app-title" content="Central">
+  <meta name="apple-mobile-web-app-title" content="Vapt Central">
+  <link rel="preload" href="/assets/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/estilo.css">
 </head>
 <body>
   <!-- method=post e onsubmit: se alguém enviar antes de o script carregar, a senha nunca vai parar no endereço da página -->
   <form class="entrar pilha" id="form" method="post" onsubmit="return false">
     <div>
-      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f46e5"/><path d="M10.5 20.5C10.5 14 21.5 17.5 21.5 12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="10.5" cy="22" r="2.7" fill="#fff"/><circle cx="21.5" cy="9.5" r="3" fill="none" stroke="#fff" stroke-width="2.6"/></svg>Despacho</p>
+      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vapt-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5c1a"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vapt-g)"/><path d="M12.6 11.2l4.6 10.3 6.3-14.4" fill="none" stroke="#0d0422" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.6 13.4h4.2M7.2 18h3.4" stroke="#0d0422" stroke-width="2.5" stroke-linecap="round"/></svg>vapt</p>
       <p class="suave">Rotas e entregas, do planejamento ao comprovante.</p>
     </div>
     <div>
@@ -34,7 +35,7 @@
   <!-- primeiro acesso: a senha recebida é provisória e a pessoa escolhe a dela antes de abrir o painel -->
   <form class="entrar pilha" id="form-nova" method="post" onsubmit="return false" hidden>
     <div>
-      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f46e5"/><path d="M10.5 20.5C10.5 14 21.5 17.5 21.5 12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="10.5" cy="22" r="2.7" fill="#fff"/><circle cx="21.5" cy="9.5" r="3" fill="none" stroke="#fff" stroke-width="2.6"/></svg>Despacho</p>
+      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vapt-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5c1a"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vapt-g)"/><path d="M12.6 11.2l4.6 10.3 6.3-14.4" fill="none" stroke="#0d0422" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.6 13.4h4.2M7.2 18h3.4" stroke="#0d0422" stroke-width="2.5" stroke-linecap="round"/></svg>vapt</p>
       <h2 style="margin-top:6px">Crie sua senha</h2>
       <p class="suave">A senha que você recebeu vale só para este primeiro acesso. Escolha a sua, com pelo menos 8 caracteres.</p>
     </div>
@@ -66,7 +67,7 @@
         const r = await api('/api/entrar', { metodo: 'POST', corpo: { conta, senha } });
         localStorage.setItem('despacho.conta', conta);
         if (r.trocar_senha) return pedirSenhaNova(senha);
-        location.href = '/';
+        location.href = '/painel';
       } catch (e) {
         erro.textContent = e.message;
         erro.hidden = false;
@@ -86,7 +87,7 @@
         b.disabled = true;
         try {
           await api('/api/conta/senha', { metodo: 'POST', corpo: { atual: provisoria, nova } });
-          location.href = '/';
+          location.href = '/painel';
         } catch (e) {
           erroNova.textContent = e.message; erroNova.hidden = false; b.disabled = false;
         }

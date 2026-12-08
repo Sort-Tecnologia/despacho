@@ -6,23 +6,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="only light">
   <meta name="theme-color" content="#ffffff">
-  <title>Instalar · Despacho</title>
+  <title>Instalar · Vapt</title>
   <link rel="manifest" href="/manifesto.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icone-192.png">
-  <meta name="apple-mobile-web-app-title" content="Central">
+  <meta name="apple-mobile-web-app-title" content="Vapt Central">
+  <link rel="preload" href="/assets/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/estilo.css">
 </head>
 <body>
-  <!-- Link para mandar a quem coordena: instala o painel (ícone "Central") no Android e no iPhone.
+  <!-- Link para mandar a quem coordena: instala o painel (ícone "Vapt Central") no Android e no iPhone.
        O entregador não usa este link: ele recebe o link do aplicativo dele (/m/<código>), que instala "Entregas". -->
   <main class="entrar pilha" id="tela">
     <div>
-      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4f46e5"/><path d="M10.5 20.5C10.5 14 21.5 17.5 21.5 12" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="10.5" cy="22" r="2.7" fill="#fff"/><circle cx="21.5" cy="9.5" r="3" fill="none" stroke="#fff" stroke-width="2.6"/></svg>Despacho</p>
+      <p class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vapt-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5c1a"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vapt-g)"/><path d="M12.6 11.2l4.6 10.3 6.3-14.4" fill="none" stroke="#0d0422" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.6 13.4h4.2M7.2 18h3.4" stroke="#0d0422" stroke-width="2.5" stroke-linecap="round"/></svg>vapt</p>
       <h2 style="margin-top:6px">Instalar no celular</h2>
-      <p class="suave">O Despacho fica na tela inicial com o nome "Central" e abre como um aplicativo, sem barra do navegador.</p>
+      <p class="suave">O Vapt fica na tela inicial com o nome "Vapt Central" e abre como um aplicativo, sem barra do navegador.</p>
     </div>
     <div id="passos" class="pilha"></div>
-    <a class="botao" href="/" id="abrir">Abrir no navegador</a>
+    <a class="botao" href="/painel" id="abrir">Abrir no navegador</a>
   </main>
   <script type="module">
     const passos = document.getElementById('passos');
@@ -34,22 +35,25 @@
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const lista = (itens) => '<ol style="margin:0;padding-left:20px;display:grid;gap:8px">' + itens.map((i) => `<li>${i}</li>`).join('') + '</ol>';
     // Android: também há o APK (aplicativo de verdade, abre o mesmo sistema). O celular pede para liberar "fontes desconhecidas".
-    const apk = '<div class="cartao pilha" style="margin-top:6px"><h3>Ou baixe o aplicativo (APK)</h3><p class="suave pequeno">Ao abrir o arquivo, o Android pede para permitir a instalação deste navegador ou do gerenciador de arquivos. Permita e toque em Instalar.</p><a class="botao" href="/Despacho.apk" download>Baixar Despacho.apk</a></div>';
+    const apk = '<div class="cartao pilha" style="margin-top:6px"><h3>Ou baixe o aplicativo (APK)</h3><p class="suave pequeno">Ao abrir o arquivo, o Android pede para permitir a instalação deste navegador ou do gerenciador de arquivos. Permita e toque em Instalar.</p><a class="botao" href="/Vapt.apk" download>Baixar Vapt.apk</a></div>';
+    // o APK só aparece quando existe um gerado para este endereço (o Android abre o site do qual o APK foi gerado)
+    let temApk = false;
+    fetch('/api/aplicativo').then((r) => r.json()).then((d) => { temApk = Boolean(d.apk); desenhar(); }).catch(() => {});
     let convite = null;
     function desenhar() {
       if (instalado) { passos.innerHTML = '<p class="aviso ok">Já está instalado neste aparelho.</p>'; return; }
       if (convite) {
-        passos.innerHTML = '<button class="principal botao-grande" id="instalar">Instalar o Despacho</button>' + (android ? apk : '');
-        document.getElementById('instalar').onclick = async () => { convite.prompt(); const r = await convite.userChoice; convite = null; if (r.outcome === 'accepted') passos.innerHTML = '<p class="aviso ok">Instalado. Procure o ícone "Central" na tela inicial.</p>'; else desenhar(); };
+        passos.innerHTML = '<button class="principal botao-grande" id="instalar">Instalar o Vapt</button>' + (android && temApk ? apk : '');
+        document.getElementById('instalar').onclick = async () => { convite.prompt(); const r = await convite.userChoice; convite = null; if (r.outcome === 'accepted') passos.innerHTML = '<p class="aviso ok">Instalado. Procure o ícone "Vapt Central" na tela inicial.</p>'; else desenhar(); };
         return;
       }
       if (iphone && !safari) passos.innerHTML = '<p class="aviso">No iPhone a instalação só funciona pelo <b>Safari</b>. Copie este endereço e abra no Safari:</p><p><b>' + location.href + '</b></p>';
-      else if (iphone) passos.innerHTML = lista(['Toque em <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).', 'Role e toque em <b>Adicionar à Tela de Início</b>.', 'Toque em <b>Adicionar</b>. O ícone "Central" aparece na tela inicial.']);
-      else if (android) passos.innerHTML = lista(['Abra este link no <b>Chrome</b>.', 'Toque nos <b>três pontinhos</b> no canto de cima.', 'Toque em <b>Instalar aplicativo</b> (ou <b>Adicionar à tela inicial</b>).']) + apk;
+      else if (iphone) passos.innerHTML = lista(['Toque em <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).', 'Role e toque em <b>Adicionar à Tela de Início</b>.', 'Toque em <b>Adicionar</b>. O ícone "Vapt Central" aparece na tela inicial.']);
+      else if (android) passos.innerHTML = lista(['Abra este link no <b>Chrome</b>.', 'Toque nos <b>três pontinhos</b> no canto de cima.', 'Toque em <b>Instalar aplicativo</b> (ou <b>Adicionar à tela inicial</b>).']) + (temApk ? apk : '');
       else passos.innerHTML = '<p>Abra este endereço no celular:</p><p><b>' + location.href + '</b></p><p class="suave pequeno">No computador também dá para instalar: no Chrome ou no Edge, use o ícone de instalar na barra de endereço.</p>';
     }
     addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); convite = ev; desenhar(); });
-    addEventListener('appinstalled', () => { passos.innerHTML = '<p class="aviso ok">Instalado. Procure o ícone "Central" na tela inicial.</p>'; });
+    addEventListener('appinstalled', () => { passos.innerHTML = '<p class="aviso ok">Instalado. Procure o ícone "Vapt Central" na tela inicial.</p>'; });
     desenhar();
   </script>
 </body>

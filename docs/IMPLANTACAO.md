@@ -1,4 +1,23 @@
-# Publicar o Despacho (EasyPanel, com https)
+# Publicar o Vapt (EasyPanel, com https)
+
+O sistema se chama **Vapt** desde 08/12/2026 (antes, Despacho) e é produto da Sort Tecnologia. Os nomes internos
+continuam `despacho` (variáveis `DESPACHO_*`, banco e papéis `despacho`): trocar não muda nada para quem usa.
+
+## Endereço oficial: vapt.sortecnologia.com.br (EasyPanel da Sort)
+
+1. DNS: na zona de `sortecnologia.com.br` (Hostinger), registro `A` com nome `vapt` apontando para `31.97.24.35`
+   (o mesmo IP de `midia.sortecnologia.com.br`).
+2. No EasyPanel da Sort, no projeto escolhido: serviço Postgres `vapt-db` e serviço App `vapt` (repositório
+   `Sort-Tecnologia/despacho`, branch `main`, build pelo `Dockerfile`, porta 3400, volume em `/app/dados`,
+   domínio `vapt.sortecnologia.com.br`).
+3. Variáveis prontas, com senhas novas, em `dados/variaveis-vapt-sort.txt` (fora do repositório). Troque
+   `<projeto>` pelo nome do projeto e cole o endereço interno do `vapt-db` em `DESPACHO_DB_ADMIN` na primeira subida.
+4. A conta `developer` nasce sozinha na primeira subida (senha em `DESPACHO_DEV_SENHA`); por ela se criam as outras.
+5. O APK Android é gerado para um endereço só: o de `despacho.imagoradiologia.cloud` foi guardado fora do
+   repositório (`despacho-android/apk-antigo`). O do Vapt (`br.tec.sort.vapt`) se gera depois que o endereço novo
+   estiver no ar, e vai para `public/Vapt.apk`; enquanto não existir, a página /instalar não oferece APK.
+
+O passo a passo genérico continua abaixo.
 
 O que precisa estar no ar para o entregador usar no celular: o servidor atrás de um endereço https e um banco
 Postgres. Sem https o navegador do celular não libera a localização nem o aplicativo instalável.

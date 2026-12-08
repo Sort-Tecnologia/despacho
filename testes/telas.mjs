@@ -114,6 +114,14 @@ await cmd('Emulation.setFocusEmulationEnabled', { enabled: true });
 try {
   await tela(1280, 860);
   await ir('/');
+  await ate("document.querySelector('.abertura')", 'página de apresentação');
+  await foto('00-landing');
+  await tela(390, 800, true);
+  await ir('/');
+  await ate("document.querySelector('.abertura')", 'página de apresentação no celular');
+  await foto('00b-landing-celular');
+  await tela(1280, 860);
+  await ir('/entrar');
   await ate("document.querySelector('#senha')", 'tela de entrada');
   await foto('01-entrar');
   await js(`document.querySelector('#conta').value = ${JSON.stringify(CONTA)}; document.querySelector('#senha').value = ${JSON.stringify(SENHA)}; document.querySelector('#botao').click()`);
@@ -367,7 +375,7 @@ try {
   await dono.query("INSERT INTO despacho.contas (slug, nome, senha_hash, senha_provisoria) VALUES ('provisoria-telas', 'Conta Nova', $1, true)", [hashSenha('provisoria-123')]);
   await js("fetch('/api/sair', { method: 'POST' })");
   await espera(300);
-  await ir('/');
+  await ir('/entrar');
   await ate("document.querySelector('#form')", 'tela de entrada');
   await js("document.querySelector('#conta').value = 'provisoria-telas'; document.querySelector('#senha').value = 'provisoria-123'; document.querySelector('#botao').click()");
   await ate("!document.querySelector('#form-nova').hidden", 'pedido da senha nova no primeiro acesso');

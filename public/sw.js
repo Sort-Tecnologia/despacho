@@ -2,8 +2,8 @@
 // Regra: com rede, sempre busca a versão nova (e guarda uma cópia); sem rede, serve a cópia guardada.
 // Só cuida da casca (a página do entregador e os arquivos de /assets). A API nunca passa por aqui: dado de
 // entrega vem sempre do servidor, e o que o entregador registra sem sinal fica na fila do próprio celular.
-const CACHE = 'despacho-v2';
-const CASCA = ['/assets/estilo.css', '/assets/comum.js', '/assets/entregador.js', '/assets/app.js', '/assets/icone.svg', '/assets/icone-192.png'];
+const CACHE = 'vapt-v1';
+const CASCA = ['/assets/estilo.css', '/assets/comum.js', '/assets/entregador.js', '/assets/app.js', '/assets/icone.svg', '/assets/icone-192.png', '/assets/outfit-latin-wght-normal.woff2'];
 // todas as rotas usam a mesma página, e todos os entregadores a mesma página do aplicativo: guarda-se uma cópia de cada
 
 self.addEventListener('install', (ev) => ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(CASCA)).then(() => self.skipWaiting())));
