@@ -115,13 +115,35 @@ async function telaInicio() {
     passo(n.prontas, n.prontas === 1 ? 'entrega pronta para sair' : 'entregas prontas para sair', () => irPara('rotas', { nova: true }), 'Montar rotas'),
     n.com_tentativa ? el('p.aviso', `${plural(n.com_tentativa, 'entrega voltou', 'entregas voltaram')} de uma tentativa sem sucesso e ${n.com_tentativa === 1 ? 'aguarda' : 'aguardam'} nova rota.`) : null,
     cartaoInstalar(),
-    r.rotas.total || n.entregues || n.falharam || n.com_tentativa ? el('div', { style: 'margin-top:18px;text-align:right' }, el('button.liso.suave', { onclick: () => gavetaRecomecar(r.operacao) }, 'Recomeçar esta operação...')) : null));
+    el('div', { style: 'margin-top:18px;display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap' },
+      r.rotas.total || n.entregues || n.falharam || n.com_tentativa ? el('button.liso.suave', { onclick: () => gavetaRecomecar(r.operacao) }, 'Recomeçar esta operação...') : null,
+      el('button.liso.suave', { onclick: () => gavetaApagar(r.operacao) }, 'Apagar esta operação...'))));
 }
 
 /**
  * Volta a operação ao começo: serve para limpar os testes antes da entrega de verdade. Desfaz as rotas e apaga os
  * registros de entrega. É pesado e não tem volta, por isso pede o nome da operação escrito.
  */
+/** Apaga a operação inteira. Pede o nome escrito; opcionalmente leva junto o cadastro que só existia por ela. */
+function gavetaApagar(op) {
+  const cadastro = el('input', { type: 'checkbox' });
+  const nome = el('input', { placeholder: op.nome, autocomplete: 'off' });
+  const fazer = el('button.perigo', { onclick: () => agir(fazer, async () => {
+    const x = await api(`/api/operacoes/${op.id}/apagar`, { metodo: 'POST', corpo: { nome: nome.value, cadastro: cadastro.checked } });
+    fecharGaveta();
+    recado(`"${x.nome}" apagada: ${plural(x.entregas, 'entrega', 'entregas')}, ${plural(x.rotas, 'rota', 'rotas')}${cadastro.checked ? `, ${plural(x.destinatarios, 'destinatário', 'destinatários')} e ${plural(x.locais, 'local', 'locais')} do cadastro` : ''}.`);
+    localStorage.removeItem('despacho.op');
+    await carregarOperacoes();
+    irPara('inicio');
+  }) }, 'Apagar a operação');
+  abrirGaveta('Apagar a operação', el('div.pilha',
+    el('p', `Apaga "${op.nome}" inteira: as entregas, as rotas e os registros. Os links de rota já enviados param de funcionar.`),
+    el('label.linha', { style: 'margin:0;font-size:15px;color:var(--tinta);flex-wrap:nowrap;align-items:flex-start' }, cadastro,
+      el('span', 'Apagar também os destinatários e os locais que só existem por causa desta operação (o local de partida e os favoritos ficam)')),
+    el('p.aviso.erro', 'Não tem volta.'),
+    campo(`Para confirmar, escreva o nome da operação: ${op.nome}`, nome), el('div', fazer)));
+}
+
 function gavetaRecomecar(op) {
   const enderecos = el('input', { type: 'checkbox' });
   const nome = el('input', { placeholder: op.nome, autocomplete: 'off' });

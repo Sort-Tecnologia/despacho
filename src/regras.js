@@ -901,6 +901,34 @@ export async function recomecarOperacao(q, operacaoId, { nome = '', enderecos = 
   return { rotas: rotas.length, rota_ids: rotas, registros: registros.length, enderecos: voltaram };
 }
 
+/**
+ * Apaga a operação inteira: entregas, rotas, paradas e registros. Antes, desfaz o que os registros tinham mudado no
+ * cadastro (como no recomeçar). Com `cadastro`, apaga também os destinatários e os locais que só existiam por causa
+ * dela (sem entrega em outra operação; a partida e os favoritos ficam). Pede o nome da operação escrito.
+ */
+export async function apagarOperacao(q, operacaoId, { nome = '', cadastro = false } = {}) {
+  const op = await q.um('SELECT nome FROM operacoes WHERE id = $1', [operacaoId]);
+  exigir(op, 'Operação não encontrada.', 404);
+  exigir(chave(nome) === chave(op.nome), 'Escreva o nome da operação para confirmar.');
+  const desfeito = await recomecarOperacao(q, operacaoId, { nome });
+  const pessoas = (await q('SELECT DISTINCT destinatario_id AS id FROM entregas WHERE operacao_id = $1', [operacaoId])).map((x) => x.id);
+  const locais = (await q(
+    `SELECT DISTINCT local_id AS id FROM entregas WHERE operacao_id = $1 AND local_id IS NOT NULL
+     UNION SELECT DISTINCT en.local_id FROM enderecos en JOIN entregas e ON e.destinatario_id = en.destinatario_id WHERE e.operacao_id = $1`, [operacaoId])).map((x) => x.id);
+  const entregas = await q.contar('DELETE FROM entregas WHERE operacao_id = $1', [operacaoId]);
+  await q('DELETE FROM operacoes WHERE id = $1', [operacaoId]);
+  let destinatarios = 0, locaisApagados = 0;
+  if (cadastro) {
+    destinatarios = await q.contar('DELETE FROM destinatarios d WHERE d.id = ANY($1::bigint[]) AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.destinatario_id = d.id)', [pessoas]);
+    locaisApagados = await q.contar(
+      `DELETE FROM locais l WHERE l.id = ANY($1::bigint[]) AND NOT l.partida AND NOT l.favorito
+          AND NOT EXISTS (SELECT 1 FROM entregas e WHERE e.local_id = l.id)
+          AND NOT EXISTS (SELECT 1 FROM enderecos en WHERE en.local_id = l.id)
+          AND NOT EXISTS (SELECT 1 FROM paradas p WHERE p.local_id = l.id)`, [locais]);
+  }
+  return { nome: op.nome, entregas, rotas: desfeito.rotas, rota_ids: desfeito.rota_ids, destinatarios, locais: locaisApagados };
+}
+
 // ── Entregadores ────────────────────────────────────────────────────────────
 
 export async function salvarEntregador(q, id, d) {

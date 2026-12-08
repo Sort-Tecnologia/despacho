@@ -838,3 +838,16 @@ test('ponto de partida avulso: na montagem, trocado depois, de volta ao de sempr
   r = (await chamar(`/api/rotas/${id}`, { metodo: 'PATCH', cookie, corpo: { partida: null } })).dados;
   assert.notEqual(r.partida?.avulsa, true);
 });
+
+test('apagar a operação: pede o nome, leva entregas e rotas e, se pedido, o cadastro que só existia por ela', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: `Para apagar ${SUFIXO}` } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;crm;local;coordenadas' + '\n' + `Some Daqui;77${SUFIXO};Prédio Some ${SUFIXO};"-7.2100, -35.8900"` } });
+  await buscasEmCurso();
+  await chamar(`/api/operacoes/${op.id}/rotas/automaticas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-21', max_entregas: 10 } });
+  assert.equal((await chamar(`/api/operacoes/${op.id}/apagar`, { metodo: 'POST', cookie, corpo: { nome: 'outro nome' } })).status, 400);
+  const r = (await chamar(`/api/operacoes/${op.id}/apagar`, { metodo: 'POST', cookie, corpo: { nome: `para apagar ${SUFIXO}`, cadastro: true } })).dados;
+  assert.deepEqual([r.entregas, r.rotas, r.destinatarios, r.locais], [1, 1, 1, 1]);
+  assert.ok(!(await chamar('/api/operacoes', { cookie })).dados.some((o) => o.id === op.id));
+  assert.equal((await chamar(`/api/operacoes/${op.id}/apagar`, { metodo: 'POST', cookie, corpo: { nome: 'x' } })).status, 404);
+});

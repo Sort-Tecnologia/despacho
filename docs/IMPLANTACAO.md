@@ -13,6 +13,8 @@ continuam `despacho` (variáveis `DESPACHO_*`, banco e papéis `despacho`): troc
 3. Variáveis prontas, com senhas novas, em `dados/variaveis-vapt-sort.txt` (fora do repositório). Troque
    `<projeto>` pelo nome do projeto e cole o endereço interno do `vapt-db` em `DESPACHO_DB_ADMIN` na primeira subida.
 4. A conta `developer` nasce sozinha na primeira subida (senha em `DESPACHO_DEV_SENHA`); por ela se criam as outras.
+   Esqueceu a senha: ponha a senha nova em `DESPACHO_DEV_SENHA`, acrescente `DESPACHO_DEV_REDEFINIR=1`, faça o deploy,
+   entre, e depois apague `DESPACHO_DEV_REDEFINIR` (senão toda subida redefine).
 5. O APK Android é gerado para um endereço só: o de `despacho.imagoradiologia.cloud` foi guardado fora do
    repositório (`despacho-android/apk-antigo`). O do Vapt (`br.tec.sort.vapt`) se gera depois que o endereço novo
    estiver no ar, e vai para `public/Vapt.apk`; enquanto não existir, a página /instalar não oferece APK.

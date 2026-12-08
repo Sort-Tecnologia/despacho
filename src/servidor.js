@@ -302,6 +302,13 @@ rota('POST', '/api/operacoes/:id/recomecar', 'painel', async (c) => {
   c.avisar({ tipo: 'rotas' });
   return r;
 });
+// apaga a operação (pede o nome escrito); com `cadastro`, também quem e onde só existia por causa dela
+rota('POST', '/api/operacoes/:id/apagar', 'painel', async (c) => {
+  const { rota_ids, ...r } = await R.apagarOperacao(c.q, numero(c.p.id), await corpoJson(c.req));
+  if (rota_ids.length) await plataforma('DELETE FROM links WHERE conta_id = $1 AND rota_id = ANY($2::bigint[])', [c.conta, rota_ids]);
+  c.avisar({ tipo: 'rotas' });
+  return r;
+});
 rota('GET', '/api/operacoes/:id/desempenho', 'painel', (c) => R.desempenho(c.q, numero(c.p.id)));
 
 // planilha da operação (prestação de contas): uma linha por entrega, com quem recebeu e quando
@@ -600,6 +607,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const nova = await plataforma(`INSERT INTO contas (slug, nome, senha_hash, desenvolvedor) VALUES ('developer', 'Developer', $1, true)
         ON CONFLICT (slug) DO NOTHING RETURNING slug`, [hashSenha(process.env.DESPACHO_DEV_SENHA)]);
       if (nova.length) console.log('Conta "developer" criada com a senha de DESPACHO_DEV_SENHA. A variável pode ser apagada.');
+      // Esqueceu a senha do developer e não tem terminal: DESPACHO_DEV_REDEFINIR=1 + DESPACHO_DEV_SENHA nova, uma
+      // subida, e a senha volta a ser essa. Depois apague DESPACHO_DEV_REDEFINIR (senão toda subida redefine).
+      else if (process.env.DESPACHO_DEV_REDEFINIR === '1') {
+        await plataforma("UPDATE contas SET senha_hash = $1, senha_provisoria = false WHERE slug = 'developer'", [hashSenha(process.env.DESPACHO_DEV_SENHA)]);
+        console.log('Senha da conta "developer" redefinida para a de DESPACHO_DEV_SENHA. Apague DESPACHO_DEV_REDEFINIR.');
+      }
     }
     const b = await conferirBanco();
     servidor.listen(PORTA, () => console.log(`Vapt em http://localhost:${PORTA} (banco: ${b.papel}, ${b.contas} conta(s))`));
