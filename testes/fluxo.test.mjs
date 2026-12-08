@@ -784,3 +784,33 @@ test('conta de desenvolvedor cria contas e gera senha nova; as outras não podem
     await dono.query('DELETE FROM despacho.contas WHERE slug = $1', [slug]);
   }
 });
+
+test('planilha com coordenadas exatas: o local já entra com o ponto e a busca no mapa não mexe nele', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: `Coordenadas ${SUFIXO}` } })).dados;
+  // um local que já existe sem ponto recebe o ponto da planilha
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;local\nAntigo Sem Ponto;Clínica Coordenada' } });
+  const op2 = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: `Coordenadas 2 ${SUFIXO}` } })).dados;
+  const csv = [
+    'nome;crm;local;endereco;coordenadas',
+    'Médica Exata;9101;Clínica Coordenada;Rua A, 1;"-7.2201, -35.8802"',
+    'Médico Mesmo Prédio;9102;Clínica Coordenada;Rua A, 1;"-7.2201, -35.8802"',
+    'Médico Conflito;9103;Clínica Coordenada;Rua A, 1;"-7.2501, -35.9002"',
+    'Só Ponto Um;9104;;;"-7.2300, -35.8700"',
+    'Só Ponto Dois;9105;;;"-7.2300, -35.8700"',
+    'Coordenada Ruim;9106;Outro Lugar;;perto da praça',
+  ].join('\n');
+  const r = (await chamar(`/api/operacoes/${op2.id}/importar`, { metodo: 'POST', cookie, corpo: { csv } })).dados;
+  assert.equal(r.entregas, 6);
+  assert.equal(r.com_ponto, 5);
+  assert.deepEqual(r.coordenada_invalida, ['Coordenada Ruim']);
+  assert.deepEqual(r.coordenada_conflito, ['Médico Conflito']);
+  await buscasEmCurso();
+  const locais = (await chamar(`/api/operacoes/${op2.id}/locais`, { cookie })).dados;
+  const clinica = locais.find((l) => l.nome === 'Clínica Coordenada');
+  assert.deepEqual([clinica.lat, clinica.lng, clinica.ponto_aproximado], [-7.2201, -35.8802, false]);
+  const soPonto = locais.filter((l) => l.nome.startsWith('Ponto -7.23000'));
+  assert.equal(soPonto.length, 1, 'quem está no mesmo ponto fica na mesma parada');
+  const entregas = (await chamar(`/api/operacoes/${op2.id}/entregas?pendencia=pronta`, { cookie })).dados;
+  assert.equal(entregas.length, 5, 'tudo que tem ponto já está pronto para sair');
+});

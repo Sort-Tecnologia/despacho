@@ -183,6 +183,16 @@ async function textoDoArquivo(arquivo) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
 }
 
+/** Modelo da planilha de importação, com as duas formas de dar o lugar (endereço ou coordenada). */
+function baixarModelo() {
+  const linhas = ['nome;crm;local;endereco;complemento;cidade;coordenadas',
+    'Dra. Ana Exemplo;1234;Clínica Exemplo;Rua Exemplo, 100;Sala 201;Campina Grande;"-7.2306, -35.8811"',
+    'Dr. Bruno Exemplo;5678;Clínica Exemplo;Rua Exemplo, 100;Sala 305;Campina Grande;"-7.2306, -35.8811"',
+    'Dr. Carlos Exemplo;;Hospital Exemplo;Av. Exemplo, 500;;Campina Grande;'];
+  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + linhas.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' })), download: 'Vapt - modelo da lista.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+
 function cartaoImportar(texto) {
   const arquivo = el('input', { type: 'file', accept: '.csv,text/csv' });
   const saida = el('div.pilha'), busca = el('div');
@@ -199,13 +209,17 @@ function cartaoImportar(texto) {
     const corpo = { csv: await textoDoArquivo(arquivo.files[0]) };
     if (montar.checked) corpo.montar = { dia: dia.value, saida_min: minDaHora(sai.value) ?? 480, max_entregas: Number(max.value) };
     const r = await api(`/api/operacoes/${E.op}/importar`, { metodo: 'POST', corpo });
-    saida.replaceChildren(el('p.aviso.ok', `${plural(r.entregas, 'entrega criada', 'entregas criadas')}. ${r.destinatarios_novos} destinatários novos, ${r.locais_novos} locais novos${r.com_endereco_do_cadastro ? `, ${r.com_endereco_do_cadastro} com endereço aproveitado do cadastro` : ''}${r.sem_local ? `, ${r.sem_local} sem local` : ''}${r.ja_estavam ? `, ${r.ja_estavam} já estavam na lista` : ''}.`), busca);
+    const lista = (nomes) => nomes.slice(0, 5).join(', ') + (nomes.length > 5 ? ` e mais ${nomes.length - 5}` : '');
+    saida.replaceChildren(el('p.aviso.ok', `${plural(r.entregas, 'entrega criada', 'entregas criadas')}. ${r.destinatarios_novos} destinatários novos, ${r.locais_novos} locais novos${r.com_ponto ? `, ${r.com_ponto} com o ponto exato da planilha` : ''}${r.com_endereco_do_cadastro ? `, ${r.com_endereco_do_cadastro} com endereço aproveitado do cadastro` : ''}${r.sem_local ? `, ${r.sem_local} sem local` : ''}${r.ja_estavam ? `, ${r.ja_estavam} já estavam na lista` : ''}.`),
+      r.coordenada_invalida?.length ? el('p.aviso', `Coordenada que não deu para ler (o endereço escrito, se houver, vai para a busca no mapa): ${lista(r.coordenada_invalida)}.`) : null,
+      r.coordenada_conflito?.length ? el('p.aviso', `Mesmo local com outro ponto na planilha (valeu o primeiro): ${lista(r.coordenada_conflito)}.`) : null,
+      busca);
     await carregarOperacoes(E.op);
     if (r.procurando) acompanharPontos(busca); else setTimeout(desenhar, 1800);
   }) }, 'Importar');
   return el('div.cartao.pilha', el('h2', 'Importar lista'), el('p.suave', texto),
-    el('p.suave.pequeno', 'Arquivo CSV. Para uma lista de endereços bastam as colunas "nome" e "endereco"; "bairro", "cidade" e "telefone" ajudam. O sistema procura cada endereço no mapa. Outras colunas aceitas: documento, local, complemento, quantidade, descricao, observacao, lat, lng.'),
-    arquivo,
+    el('p.suave.pequeno', 'Arquivo CSV. Basta a coluna "nome" e o lugar: "endereco" (o sistema procura no mapa) ou a coordenada exata, em "lat" e "lng" ou numa coluna "coordenadas" do jeito que o Google Maps copia (-7.2306, -35.8811). Com coordenada, o ponto entra exato e não passa pela busca. "local" junta quem recebe no mesmo prédio numa parada só. Outras colunas aceitas: crm, telefone, complemento, bairro, cidade, quantidade, descricao, observacao.'),
+    el('div.linha', arquivo, el('button.liso', { onclick: baixarModelo }, icone('baixar'), 'Baixar modelo')),
     el('label.linha', { style: 'margin:0;font-size:15px;color:var(--tinta);flex-wrap:nowrap;align-items:flex-start' }, montar, el('span', 'Montar as rotas sozinho quando os endereços estiverem no mapa')),
     plano, el('div', enviar), saida);
 }

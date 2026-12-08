@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { otimizar, dividir, melhorOrdem, pontosDaMatriz, distanciaKm, estimarKm, encaixar, simular } from '../src/otimizar.js';
-import { chave, lerCsv } from '../src/texto.js';
+import { chave, lerCsv, lerCoordenada } from '../src/texto.js';
 import { classificar, soARua } from '../src/enderecos.js';
 
 test('distância entre dois pontos conhecidos de Campina Grande', () => {
@@ -167,4 +167,18 @@ test('número no nome da rua não é confundido com o número da casa', () => {
   assert.equal(soARua('Rua 13 de Maio'), null);
   assert.equal(soARua('Rua 7 de Setembro, 300'), 'Rua 7 de Setembro');
   assert.equal(soARua('Rua Treze de Maio 45A - Centro'), 'Rua Treze de Maio');
+});
+
+test('coordenada da planilha: colunas separadas, coluna única do Google Maps, link, vírgula decimal e invertida', () => {
+  assert.deepEqual(lerCoordenada({ lat: '-7.2306', lng: '-35.8811' }), { lat: -7.2306, lng: -35.8811 });
+  assert.deepEqual(lerCoordenada({ latitude: '-7,2306', longitude: '-35,8811' }), { lat: -7.2306, lng: -35.8811 });
+  assert.deepEqual(lerCoordenada({ coordenadas: '-7.2306, -35.8811' }), { lat: -7.2306, lng: -35.8811 });
+  assert.deepEqual(lerCoordenada({ coordenadas: '-7,2306, -35,8811' }), { lat: -7.2306, lng: -35.8811 });
+  assert.deepEqual(lerCoordenada({ link: 'https://www.google.com/maps/place/X/@-7.2306123,-35.8811456,17z' }), { lat: -7.2306123, lng: -35.8811456 });
+  assert.deepEqual(lerCoordenada({ lat: '-35.8811', lng: '-7.2306' }), { lat: -7.2306, lng: -35.8811 });
+  assert.equal(lerCoordenada({ nome: 'Ana' }), null);
+  assert.equal(lerCoordenada({ coordenadas: '' }), null);
+  assert.deepEqual(lerCoordenada({ coordenadas: 'perto da praça' }), { invalida: true });
+  assert.deepEqual(lerCoordenada({ lat: '-7.23', lng: '' }), { invalida: true });
+  assert.deepEqual(lerCoordenada({ lat: '0', lng: '0' }), { invalida: true });
 });

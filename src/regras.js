@@ -1,5 +1,5 @@
 // Regras do Despacho. Toda função recebe `q` (consulta já dentro da transação da conta).
-import { chave } from './texto.js';
+import { chave, lerCoordenada } from './texto.js';
 import { otimizar, dividir, estimarKm, pontosDaMatriz, distanciaKm, encaixar, SEGUNDOS_POR_METRO } from './otimizar.js';
 import * as ruas from './ruas.js';
 
@@ -71,12 +71,23 @@ async function garantirEndereco(q, destinatarioId, localId, complemento = '') {
  * dado por quem pediu, e por isso já entra confirmado (pronto para sair assim que tiver ponto no mapa).
  * Sem local na linha, vale o melhor endereço que o destinatário já tem no cadastro: é assim que a lista de um
  * ano aproveita os endereços do ano anterior.
+ * Coordenada na planilha (ver lerCoordenada) é o ponto exato do local e vale mais que o que o cadastro tinha: quem
+ * gerou a planilha conferiu. Dentro da mesma planilha, o primeiro ponto de um local vale; um segundo ponto a mais de
+ * 50 m para o mesmo local é contado como conflito e ignorado.
  */
 export async function importarLista(q, operacaoId, linhas) {
   const op = await q.um('SELECT id FROM operacoes WHERE id = $1', [operacaoId]);
   exigir(op, 'Operação não encontrada.', 404);
-  const r = { linhas: linhas.length, entregas: 0, ja_estavam: 0, destinatarios_novos: 0, locais_novos: 0, sem_local: 0, com_endereco_do_cadastro: 0, pelo_endereco: 0, ignoradas: 0 };
-  const coordenada = (v) => { const t = String(v ?? '').trim().replace(',', '.'); return t === '' ? NaN : Number(t); };
+  const r = { linhas: linhas.length, entregas: 0, ja_estavam: 0, destinatarios_novos: 0, locais_novos: 0, sem_local: 0, com_endereco_do_cadastro: 0, pelo_endereco: 0, ignoradas: 0,
+    com_ponto: 0, coordenada_invalida: [], coordenada_conflito: [], coordenada_sem_local: 0 };
+  const pontosDaPlanilha = new Map(); // local → ponto que esta planilha deu
+  /** Grava o ponto exato da planilha no local (novo ou já cadastrado). */
+  async function fixarPonto(localId, p, nome) {
+    const antes = pontosDaPlanilha.get(localId);
+    if (antes) { if (distanciaKm(antes, p) > 0.05) r.coordenada_conflito.push(nome); return; }
+    pontosDaPlanilha.set(localId, p);
+    await q('UPDATE locais SET lat = $1, lng = $2, ponto_aproximado = false WHERE id = $3', [p.lat, p.lng, localId]);
+  }
   const locaisAntes = (await q.um('SELECT count(*) AS n FROM locais')).n;
   const inteiro = (v) => { const n = parseInt(String(v ?? '').replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : null; };
 
@@ -88,7 +99,9 @@ export async function importarLista(q, operacaoId, linhas) {
     if (await q.um('SELECT 1 FROM entregas WHERE operacao_id = $1 AND destinatario_id = $2', [operacaoId, d.id])) { r.ja_estavam++; continue; }
 
     let localId = null, complemento = '';
-    const ponto = { lat: coordenada(l.lat ?? l.latitude), lng: coordenada(l.lng ?? l.longitude) };
+    const lida = lerCoordenada(l);
+    if (lida?.invalida) r.coordenada_invalida.push(nome);
+    const ponto = lida && !lida.invalida ? lida : {};
     const opcoes = String(l.local ?? '').split('|').map((s) => s.trim()).filter(Boolean);
     const escrito = [l.endereco, l.bairro].map((s) => String(s ?? '').trim()).filter(Boolean).join(', ');
     if (!opcoes.length && chave(escrito)) {
@@ -99,6 +112,15 @@ export async function importarLista(q, operacaoId, linhas) {
       await q("UPDATE enderecos SET estado = 'confirmado', confirmado_em = now() WHERE id = $1", [e.id]);
       r.pelo_endereco++;
     }
+    if (!opcoes.length && !chave(escrito) && ponto.lat != null) {
+      // só a coordenada: o local é o próprio ponto (quem estiver no mesmo ponto vira a mesma parada)
+      const nomePonto = `Ponto ${ponto.lat.toFixed(5)}, ${ponto.lng.toFixed(5)}`;
+      localId = await garantirLocal(q, nomePonto, { cidade: l.cidade ?? '', ...ponto });
+      complemento = l.complemento ?? '';
+      const e = await garantirEndereco(q, d.id, localId, complemento);
+      await q("UPDATE enderecos SET estado = 'confirmado', confirmado_em = now() WHERE id = $1", [e.id]);
+    }
+    const localDaLinha = localId != null || opcoes.length > 0;
     for (const [i, opcao] of opcoes.entries()) {
       const [nomeLocal, comp = ''] = opcao.split('::').map((s) => s.trim());
       if (!chave(nomeLocal)) continue;
@@ -114,6 +136,9 @@ export async function importarLista(q, operacaoId, linhas) {
       );
       if (melhor) { localId = melhor.local_id; complemento = melhor.complemento; r.com_endereco_do_cadastro++; }
       else r.sem_local++;
+    }
+    if (ponto.lat != null) {
+      if (localId != null && localDaLinha) { await fixarPonto(localId, ponto, nome); r.com_ponto++; } else r.coordenada_sem_local++;
     }
     await q(
       `INSERT INTO entregas (operacao_id, destinatario_id, local_id, complemento, descricao, quantidade, posicao, pontos, origem, observacao)

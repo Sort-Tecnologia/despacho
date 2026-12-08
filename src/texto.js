@@ -53,3 +53,30 @@ export function escreverCsv(cabecalho, linhas) {
   };
   return '﻿' + [cabecalho, ...linhas].map((l) => l.map(campo).join(';')).join('\r\n') + '\r\n';
 }
+
+/**
+ * Coordenada de uma linha da planilha. Aceita `lat` + `lng` (ou latitude/longitude/lon) em colunas separadas, ou
+ * uma coluna só (`coordenadas`, `coordenada`, `ponto`, `localizacao`, `gps`, `mapa`, `link`) com os dois números do
+ * jeito que o Google Maps copia ("-7.2306, -35.8811"), com vírgula decimal ("-7,2306; -35,8811") ou um link do
+ * Maps com "@-7.23,-35.88" ou "q=-7.23,-35.88". Devolve { lat, lng }, { invalida: true } ou null (nada preenchido).
+ * Latitude e longitude trocadas são desvirada quando o par só faz sentido ao contrário no Brasil.
+ */
+export function lerCoordenada(l) {
+  const num = (v) => { const t = String(v ?? '').trim().replace(',', '.'); return t === '' ? NaN : Number(t); };
+  const COLUNA_UNICA = ['coordenadas', 'coordenada', 'ponto', 'localizacao', 'gps', 'mapa', 'link', 'lat_lng', 'latlng', 'lat_long', 'latitude_longitude'];
+  let lat = num(l.lat ?? l.latitude), lng = num(l.lng ?? l.lon ?? l.long ?? l.longitude);
+  const temSeparada = String(l.lat ?? l.latitude ?? '').trim() !== '' || String(l.lng ?? l.lon ?? l.long ?? l.longitude ?? '').trim() !== '';
+  if (!temSeparada) {
+    const texto = COLUNA_UNICA.map((c) => String(l[c] ?? '').trim()).find(Boolean);
+    if (!texto) return null;
+    // números com pelo menos 3 casas decimais: separa "-7,2306, -35,8811" sem confundir a vírgula entre os dois
+    const nums = [...texto.matchAll(/-?\d{1,3}[.,]\d{3,}/g)].map((m) => Number(m[0].replace(',', '.')));
+    if (nums.length < 2) return { invalida: true };
+    [lat, lng] = nums;
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { invalida: true };
+  const noBrasil = (a, o) => a >= -34 && a <= 6 && o >= -74 && o <= -28;
+  if (!noBrasil(lat, lng) && noBrasil(lng, lat)) [lat, lng] = [lng, lat];
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return { invalida: true };
+  return { lat, lng };
+}
