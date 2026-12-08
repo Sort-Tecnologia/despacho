@@ -117,6 +117,8 @@ rota('GET', '/api/aplicativo', 'aberto', () => ({ apk: existsSync(path.join(PUBL
 rota('GET', '/Despacho.apk', 'aberto', (c) => redirecionar(c.res, '/Vapt.apk'));
 // link de instalação do painel (Android e iPhone): o que se manda para quem coordena
 rota('GET', '/instalar', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'instalar.html')));
+// Apresentação do modo restaurante (proposta de piloto), aberta e fora dos buscadores
+rota('GET', '/ideia', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'ideia.html')));
 rota('GET', '/e/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'entregador.html')));
 rota('GET', '/rotas/:id/imprimir', 'painel', (c) => arquivo(c.res, path.join(PUBLICO, 'imprimir.html')));
 rota('GET', '/a/:codigo', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, 'acompanhar.html')));
