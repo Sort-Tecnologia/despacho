@@ -373,6 +373,20 @@ try {
   await js("document.querySelector('#menu-conta').click()");
   await ate("document.querySelector('.gaveta h2')?.textContent === 'Configurações'", 'gaveta de configurações');
   await foto('35-configuracoes');
+  // usuários da conta: criar uma operadora e ver a senha provisória; depois o histórico de alterações
+  await clicarExato('.gaveta button', 'Usuários da conta');
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Usuários da conta'", 'gaveta de usuários');
+  await js("const i = [...document.querySelectorAll('.gaveta input')]; i[0].value = 'Maria Luiza'; i[0].dispatchEvent(new Event('input'))");
+  await clicarExato('.gaveta button', 'Criar usuário');
+  await ate("document.querySelector('.gaveta .cartao h3')?.textContent.startsWith('Usuário criado')", 'senha da usuária nova');
+  await foto('35b-usuarios');
+  await clicarExato('.gaveta button', 'Fechar');
+  await js("document.querySelector('#menu-conta').click()");
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Configurações'", 'configurações de novo');
+  await clicarExato('.gaveta button', 'Histórico de alterações');
+  await ate("document.querySelector('.gaveta h2')?.textContent === 'Histórico de alterações'", 'histórico');
+  await foto('35c-historico');
+  await clicarExato('.gaveta button', 'Fechar');
   await ir('/instalar');
   await ate("document.querySelector('#passos').children.length", 'página de instalação');
   await foto('37-instalar');

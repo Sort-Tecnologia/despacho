@@ -22,7 +22,11 @@
     </div>
     <div>
       <label for="conta">Conta</label>
-      <input id="conta" name="conta" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <input id="conta" name="conta" autocomplete="organization" autocapitalize="none" spellcheck="false" required>
+    </div>
+    <div>
+      <label for="usuario">Usuário</label>
+      <input id="usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Em branco: o acesso principal da conta">
     </div>
     <div>
       <label for="senha">Senha</label>
@@ -54,6 +58,7 @@
     import { api } from '/assets/comum.js';
     const erro = document.getElementById('erro'), botao = document.getElementById('botao');
     document.getElementById('conta').value = localStorage.getItem('despacho.conta') ?? '';
+    document.getElementById('usuario').value = localStorage.getItem('despacho.usuario') ?? '';
     // entregador que já abriu o link do aplicativo neste aparelho: um toque volta para as rotas dele, sem senha
     const meuApp = localStorage.getItem('despacho.meu-app');
     if (meuApp && /^[\w-]+$/.test(meuApp)) { const a = document.getElementById('minhas-rotas'); a.href = `/m/${meuApp}`; a.hidden = false; }
@@ -62,10 +67,12 @@
       erro.hidden = true;
       botao.disabled = true;
       const conta = document.getElementById('conta').value.trim().toLowerCase();
+      const usuario = document.getElementById('usuario').value.trim().toLowerCase();
       try {
         const senha = document.getElementById('senha').value;
-        const r = await api('/api/entrar', { metodo: 'POST', corpo: { conta, senha } });
+        const r = await api('/api/entrar', { metodo: 'POST', corpo: { conta, usuario, senha } });
         localStorage.setItem('despacho.conta', conta);
+        localStorage.setItem('despacho.usuario', usuario);
         if (r.trocar_senha) return pedirSenhaNova(senha);
         location.href = '/painel';
       } catch (e) {

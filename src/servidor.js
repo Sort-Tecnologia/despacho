@@ -60,23 +60,51 @@ function contarErro(quem) {
   else t.n++;
 }
 
+// O que entra no registro de alterações (por rota do painel) e quais campos da resposta vão junto.
+const ACOES = {
+  'POST /api/operacoes': 'Criou operação', 'POST /api/operacoes/:id/importar': 'Importou lista', 'POST /api/operacoes/:id/pontos': 'Procurou endereços no mapa',
+  'POST /api/operacoes/:id/rotas': 'Montou rota manual', 'POST /api/operacoes/:id/rotas/automaticas': 'Montou rotas', 'POST /api/operacoes/:id/rotas/distribuir': 'Distribuiu entregadores',
+  'POST /api/operacoes/:id/recomecar': 'Recomeçou a operação', 'POST /api/operacoes/:id/apagar': 'Apagou a operação',
+  'PATCH /api/entregas/:id': 'Editou entrega', 'POST /api/entregas/:id/desfecho': 'Registrou desfecho pelo painel', 'POST /api/entregas/:id/acompanhamento': 'Gerou link de acompanhamento',
+  'POST /api/locais': 'Criou local', 'PATCH /api/locais/:id': 'Editou local', 'POST /api/locais/:id/confirmar': 'Confirmou endereços do local', 'POST /api/locais/:id/unir': 'Juntou locais',
+  'POST /api/entregadores': 'Cadastrou entregador', 'PATCH /api/entregadores/:id': 'Editou entregador', 'POST /api/entregadores/:id/link': 'Gerou link do entregador',
+  'PATCH /api/rotas/:id': 'Alterou rota', 'DELETE /api/rotas/:id': 'Desfez rota', 'POST /api/rotas/:id/paradas/:local/mover': 'Moveu parada', 'POST /api/rotas/:id/link': 'Gerou link da rota',
+  'POST /api/usuarios': 'Criou usuário', 'PATCH /api/usuarios/:id': 'Alterou usuário', 'POST /api/usuarios/:id/senha': 'Gerou senha nova de usuário',
+  'POST /api/email': 'Enviou e-mail', 'POST /api/conta/chave-api': 'Gerou chave da API',
+};
+const RESULTADO_REGISTRADO = new Set(['id', 'nome', 'entregas', 'rotas', 'paradas', 'login', 'papel', 'ativo', 'estado', 'com_ponto', 'locais_novos']);
+
 // ── rotas ───────────────────────────────────────────────────────────────────
 const rotas = [];
 /** acesso: 'aberto' | 'painel' (sessão, com banco) | 'sessao' (sessão, sem abrir transação) | 'entregador' (código do link da rota, ou do aplicativo + rota) | 'motorista' (código do aplicativo) | 'acompanhamento' (código de quem recebe) | 'api' (chave da conta) */
 function rota(metodo, caminho, acesso, fn) {
   const nomes = [];
   const re = new RegExp('^' + caminho.replace(/:([a-z_]+)/g, (_, n) => { nomes.push(n); return '([^/]+)'; }) + '$');
-  rotas.push({ metodo, re, nomes, acesso, fn });
+  rotas.push({ metodo, re, nomes, acesso, fn, caminho });
 }
 const numero = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new R.Recusa('Identificador inválido.'); return n; };
 
 // páginas
 // Raiz: com sessão abre o painel; sem sessão, a página de apresentação do Vapt (com o botão Entrar).
-const comSessao = (c) => Boolean(lerSessao(cookies(c.req).sessao));
+/**
+ * Sessão do painel: põe em c.conta e c.usuario quem está mexendo. O usuário é conferido a cada pedido: desativado
+ * (ou apagado) perde o acesso na hora. Sessão de antes dos usuários vale como o usuário principal da conta.
+ */
+async function abrirSessao(c) {
+  const s = lerSessao(cookies(c.req).sessao);
+  if (!s) return;
+  const u = await plataforma.um(
+    `SELECT id, login, nome, papel, principal FROM usuarios WHERE conta_id = $1 AND ativo AND ${s.usuario ? 'id = $2' : 'principal'}`,
+    s.usuario ? [s.conta, s.usuario] : [s.conta]).catch(() => null);
+  if (!u) return;
+  c.conta = s.conta;
+  c.usuario = u;
+}
 const redirecionar = (res, para) => { res.writeHead(302, { ...CABECALHOS, Location: para, 'Cache-Control': 'no-store' }); res.end(); };
-rota('GET', '/', 'aberto', (c) => arquivo(c.res, path.join(PUBLICO, comSessao(c) ? 'painel.html' : 'landing.html')));
-rota('GET', '/painel', 'aberto', (c) => comSessao(c) ? arquivo(c.res, path.join(PUBLICO, 'painel.html')) : redirecionar(c.res, '/entrar'));
-rota('GET', '/entrar', 'aberto', (c) => comSessao(c) ? redirecionar(c.res, '/painel') : arquivo(c.res, path.join(PUBLICO, 'entrar.html')));
+const comSessao = async (c) => { await abrirSessao(c); return Boolean(c.conta); };
+rota('GET', '/', 'aberto', async (c) => arquivo(c.res, path.join(PUBLICO, (await comSessao(c)) ? 'painel.html' : 'landing.html')));
+rota('GET', '/painel', 'aberto', async (c) => ((await comSessao(c)) ? arquivo(c.res, path.join(PUBLICO, 'painel.html')) : redirecionar(c.res, '/entrar')));
+rota('GET', '/entrar', 'aberto', async (c) => ((await comSessao(c)) ? redirecionar(c.res, '/painel') : arquivo(c.res, path.join(PUBLICO, 'entrar.html'))));
 // aplicativo Android (APK gerado com o Bubblewrap a partir deste site; a chave fica fora do repositório).
 // O APK abre o endereço do qual foi gerado: cada endereço tem o seu, posto em public/ na hora da publicação.
 rota('GET', '/Vapt.apk', 'aberto', (c) => {
@@ -131,30 +159,97 @@ rota('GET', '/saude', 'aberto', async () => { await plataforma('SELECT 1'); retu
 rota('POST', '/api/entrar', 'aberto', async (c) => {
   const quem = ip(c.req);
   if (!podeTentar(quem)) throw new R.Recusa('Muitas tentativas. Aguarde alguns minutos.', 429);
-  const { conta = '', senha = '' } = await corpoJson(c.req);
-  const reg = await plataforma.um('SELECT id, senha_hash, senha_provisoria FROM contas WHERE slug = $1', [String(conta).trim().toLowerCase()]);
-  if (!reg || !conferirSenha(senha, reg.senha_hash)) { contarErro(quem); throw new R.Recusa('Conta ou senha incorreta.', 401); }
-  await plataforma('UPDATE contas SET ultimo_acesso_em = now() WHERE id = $1', [reg.id]);
-  c.res.setHeader('Set-Cookie', `sessao=${criarSessao(reg.id)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${14 * 86400}${PROXY ? '; Secure' : ''}`);
-  // senha provisória (gerada pelo desenvolvedor): a tela de entrada pede a senha nova antes de abrir o painel
+  const { conta = '', usuario = '', senha = '' } = await corpoJson(c.req);
+  // usuário em branco = o login principal da conta (o de sempre: o próprio identificador da conta)
+  const slug = String(conta).trim().toLowerCase(), login = String(usuario).trim().toLowerCase() || slug;
+  const reg = await plataforma.um(
+    `SELECT u.id, u.conta_id, u.senha_hash, u.senha_provisoria FROM usuarios u JOIN contas k ON k.id = u.conta_id
+      WHERE k.slug = $1 AND u.login = $2 AND u.ativo`, [slug, login]);
+  if (!reg || !conferirSenha(senha, reg.senha_hash)) { contarErro(quem); throw new R.Recusa('Conta, usuário ou senha incorreta.', 401); }
+  await plataforma('UPDATE usuarios SET ultimo_acesso_em = now() WHERE id = $1', [reg.id]);
+  await plataforma('UPDATE contas SET ultimo_acesso_em = now() WHERE id = $1', [reg.conta_id]);
+  c.res.setHeader('Set-Cookie', `sessao=${criarSessao(reg.conta_id, reg.id)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${14 * 86400}${PROXY ? '; Secure' : ''}`);
+  // senha provisória (gerada por quem criou o usuário): a tela de entrada pede a senha nova antes de abrir o painel
   return { ok: true, trocar_senha: reg.senha_provisoria };
 });
 rota('POST', '/api/sair', 'aberto', (c) => { c.res.setHeader('Set-Cookie', 'sessao=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); return { ok: true }; });
-rota('GET', '/api/eu', 'painel', async (c) => ({ conta: await plataforma.um('SELECT slug, nome, desenvolvedor, senha_provisoria, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]) }));
+rota('GET', '/api/eu', 'painel', async (c) => ({
+  conta: await plataforma.um('SELECT slug, nome, desenvolvedor, (chave_api_hash IS NOT NULL) AS tem_chave_api FROM contas WHERE id = $1', [c.conta]),
+  usuario: await plataforma.um('SELECT id, login, nome, papel, principal, senha_provisoria FROM usuarios WHERE id = $1', [c.usuario.id]),
+}));
 // Trocar a própria senha: no primeiro acesso (senha provisória) e, depois, nas configurações. Pede a senha atual.
 rota('POST', '/api/conta/senha', 'painel', async (c) => {
   const quem = ip(c.req);
   if (!podeTentar(quem)) throw new R.Recusa('Muitas tentativas. Aguarde alguns minutos.', 429);
   const { atual = '', nova = '' } = await corpoJson(c.req);
-  const reg = await plataforma.um('SELECT senha_hash FROM contas WHERE id = $1', [c.conta]);
+  const reg = await plataforma.um('SELECT senha_hash FROM usuarios WHERE id = $1', [c.usuario.id]);
   if (!reg || !conferirSenha(atual, reg.senha_hash)) { contarErro(quem); throw new R.Recusa('A senha atual não confere.', 400); }
   const n = String(nova);
   if (n.length < 8) throw new R.Recusa('A senha nova precisa ter pelo menos 8 caracteres.');
   if (n.length > 200) throw new R.Recusa('Senha longa demais.');
   if (n === String(atual)) throw new R.Recusa('A senha nova precisa ser diferente da atual.');
-  await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = false WHERE id = $2', [hashSenha(n), c.conta]);
+  const h = hashSenha(n);
+  await plataforma('UPDATE usuarios SET senha_hash = $1, senha_provisoria = false WHERE id = $2', [h, c.usuario.id]);
+  // o principal é o login de sempre da conta: a senha da conta acompanha (os caminhos antigos leem dali)
+  if (c.usuario.principal) await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = false WHERE id = $2', [h, c.conta]);
   return { ok: true };
 });
+
+// ── usuários da conta ──
+// Várias pessoas na mesma conta, cada uma com o seu login. O administrador da conta cria, gera senha nova,
+// muda o papel e desativa. A senha nova é provisória e aparece uma vez, na resposta.
+const LOGIN = /^[a-z0-9._-]{2,40}$/;
+const exigirAdministrador = (c) => { if (c.usuario?.papel !== 'administrador') throw new R.Recusa('Só o administrador da conta mexe em usuários.', 403); };
+const usuarioDaConta = async (c) => {
+  const u = await plataforma.um('SELECT id, login, nome, papel, principal, ativo FROM usuarios WHERE id = $1 AND conta_id = $2', [c.p.id, c.conta]).catch(() => null);
+  if (!u) throw new R.Recusa('Usuário não encontrado.', 404);
+  return u;
+};
+rota('GET', '/api/usuarios', 'painel', async (c) => {
+  exigirAdministrador(c);
+  return plataforma('SELECT id, login, nome, papel, principal, ativo, senha_provisoria, ultimo_acesso_em, criado_em FROM usuarios WHERE conta_id = $1 ORDER BY principal DESC, ativo DESC, nome', [c.conta]);
+});
+rota('POST', '/api/usuarios', 'painel', async (c) => {
+  exigirAdministrador(c);
+  const d = await corpoJson(c.req);
+  const login = String(d.login ?? '').trim().toLowerCase(), nome = String(d.nome ?? '').trim().slice(0, 80);
+  const papel = d.papel === 'administrador' ? 'administrador' : 'operador';
+  if (!nome) throw new R.Recusa('Informe o nome da pessoa.');
+  if (!LOGIN.test(login)) throw new R.Recusa('Usuário: de 2 a 40 letras minúsculas, números, ponto, hífen ou sublinhado, sem espaço nem acento.');
+  if (await plataforma.um('SELECT 1 FROM usuarios WHERE conta_id = $1 AND login = $2', [c.conta, login])) throw new R.Recusa('Já existe um usuário com esse login nesta conta.', 409);
+  const senha = novaSenha();
+  const u = await plataforma.um('INSERT INTO usuarios (conta_id, login, nome, senha_hash, senha_provisoria, papel) VALUES ($1, $2, $3, $4, true, $5) RETURNING id, login, nome, papel',
+    [c.conta, login, nome, hashSenha(senha), papel]);
+  const conta = await plataforma.um('SELECT slug FROM contas WHERE id = $1', [c.conta]);
+  return { ...u, conta: conta.slug, senha };
+});
+rota('POST', '/api/usuarios/:id/senha', 'painel', async (c) => {
+  exigirAdministrador(c);
+  const u = await usuarioDaConta(c);
+  const senha = novaSenha(), h = hashSenha(senha);
+  // o principal segue a senha da conta (o gatilho do banco leva a senha da conta para ele)
+  if (u.principal) await plataforma('UPDATE contas SET senha_hash = $1, senha_provisoria = true WHERE id = $2', [h, c.conta]);
+  else await plataforma('UPDATE usuarios SET senha_hash = $1, senha_provisoria = true WHERE id = $2', [h, u.id]);
+  const conta = await plataforma.um('SELECT slug FROM contas WHERE id = $1', [c.conta]);
+  return { id: u.id, login: u.login, nome: u.nome, conta: conta.slug, senha };
+});
+rota('PATCH', '/api/usuarios/:id', 'painel', async (c) => {
+  exigirAdministrador(c);
+  const u = await usuarioDaConta(c);
+  const d = await corpoJson(c.req);
+  const ativo = d.ativo === undefined ? u.ativo : !!d.ativo;
+  const papel = d.papel === undefined ? u.papel : d.papel === 'administrador' ? 'administrador' : 'operador';
+  const nome = d.nome === undefined ? u.nome : String(d.nome).trim().slice(0, 80);
+  if (!nome) throw new R.Recusa('Informe o nome da pessoa.');
+  if (u.id === c.usuario.id && (!ativo || papel !== 'administrador')) throw new R.Recusa('Você não pode desativar nem tirar o seu próprio papel de administrador.');
+  if (u.papel === 'administrador' && u.ativo && (!ativo || papel !== 'administrador')) {
+    const outros = await plataforma.um("SELECT count(*) AS n FROM usuarios WHERE conta_id = $1 AND papel = 'administrador' AND ativo AND id <> $2", [c.conta, u.id]);
+    if (!outros.n) throw new R.Recusa('A conta precisa de pelo menos um administrador ativo.');
+  }
+  return plataforma.um('UPDATE usuarios SET ativo = $1, papel = $2, nome = $3 WHERE id = $4 RETURNING id, login, nome, papel, ativo', [ativo, papel, nome, u.id]);
+});
+// quem fez o quê (as últimas alterações da conta)
+rota('GET', '/api/alteracoes', 'painel', (c) => c.q('SELECT usuario, acao, detalhe, em FROM alteracoes ORDER BY em DESC, id DESC LIMIT $1', [Math.min(500, Math.max(1, Number(c.url.searchParams.get('limite')) || 100))]));
 
 // ── envio por e-mail ──
 // O painel escolhe o destinatário e o link; o texto vem dos modelos de email.js. Só links deste sistema, e um
@@ -170,11 +265,15 @@ rota('POST', '/api/email', 'painel', async (c) => {
   const nome = String(d.nome ?? '').trim().slice(0, 60);
   let modelo, dados;
   if (d.modelo === 'acesso') {
-    const eu = await plataforma.um('SELECT desenvolvedor FROM contas WHERE id = $1', [c.conta]);
-    if (!eu?.desenvolvedor) throw new R.Recusa('Só a conta de desenvolvedor envia dados de acesso.', 403);
+    // dados de acesso: o desenvolvedor manda os de qualquer conta; o administrador, os dos usuários da conta dele
+    const eu = await plataforma.um('SELECT slug, desenvolvedor FROM contas WHERE id = $1', [c.conta]);
     const conta = String(d.conta ?? '').trim().toLowerCase();
-    if (!(await plataforma.um('SELECT 1 FROM contas WHERE slug = $1', [conta]))) throw new R.Recusa('Conta não encontrada.', 404);
-    modelo = 'acesso'; dados = { conta, senha: String(d.senha ?? '').slice(0, 80), link: `${base}/entrar` };
+    const daMinhaConta = conta === eu?.slug && c.usuario?.papel === 'administrador';
+    if (!eu?.desenvolvedor && !daMinhaConta) throw new R.Recusa('Só o administrador da conta envia dados de acesso.', 403);
+    const alvo = await plataforma.um('SELECT k.slug, u.login FROM contas k JOIN usuarios u ON u.conta_id = k.id WHERE k.slug = $1 AND u.login = $2',
+      [conta, String(d.usuario ?? '').trim().toLowerCase() || conta]);
+    if (!alvo) throw new R.Recusa('Conta ou usuário não encontrado.', 404);
+    modelo = 'acesso'; dados = { conta, usuario: alvo.login === conta ? '' : alvo.login, senha: String(d.senha ?? '').slice(0, 80), link: `${base}/entrar` };
   } else {
     let u;
     try { u = new URL(String(d.link ?? '')); } catch { throw new R.Recusa('Link inválido.'); }
@@ -549,12 +648,12 @@ async function atender(req, res) {
 
     if (r.acesso === 'aberto') return responder(await r.fn(c));
     if (r.acesso === 'sessao') {
-      c.conta = lerSessao(cookies(req).sessao);
+      await abrirSessao(c);
       if (!c.conta) throw new R.Recusa('Sessão expirada. Entre de novo.', 401);
       return responder(await r.fn(c));
     }
     if (r.acesso === 'painel') {
-      c.conta = lerSessao(cookies(req).sessao);
+      await abrirSessao(c);
       if (!c.conta) {
         if (caminho.startsWith('/api/')) throw new R.Recusa('Sessão expirada. Entre de novo.', 401);
         res.writeHead(302, { ...CABECALHOS, Location: '/' });
@@ -593,7 +692,14 @@ async function atender(req, res) {
         c.entregadorNome = g.nome;
         if (c.rotaId && !(await q.um("SELECT 1 FROM rotas WHERE id = $1 AND entregador_id = $2 AND estado <> 'montando'", [c.rotaId, c.entregadorId]))) throw new R.Recusa('Essa rota não está mais com você. Volte para a lista de rotas.', 404);
       }
-      return r.fn(c);
+      const feito = await r.fn(c);
+      // quem fez o quê: toda alteração feita pelo painel fica registrada com o usuário (sem o corpo do pedido,
+      // que pode ter senha; só o que identifica o alvo)
+      if (r.acesso === 'painel' && req.method !== 'GET' && c.usuario && ACOES[`${r.metodo} ${r.caminho}`]) {
+        const detalhe = { ...c.p, ...(feito && typeof feito === 'object' && !Array.isArray(feito) ? Object.fromEntries(Object.entries(feito).filter(([k, v]) => RESULTADO_REGISTRADO.has(k) && (typeof v !== 'object' || v === null))) : {}) };
+        await q('INSERT INTO alteracoes (usuario_id, usuario, acao, detalhe) VALUES ($1, $2, $3, $4)', [c.usuario.id, c.usuario.nome, ACOES[`${r.metodo} ${r.caminho}`], JSON.stringify(detalhe)]);
+      }
+      return feito;
     });
     for (const evento of avisos) publicar(c.conta, evento); // só depois de gravado: quem recebe o aviso já encontra o dado
     responder(saida);

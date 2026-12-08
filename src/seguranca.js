@@ -30,19 +30,20 @@ export function conferirSenha(senha, guardado) {
 const assinar = (texto) => createHmac('sha256', SEGREDO).update(texto).digest('base64url');
 const DIAS_SESSAO = 14;
 
-export function criarSessao(contaId) {
-  const corpo = Buffer.from(JSON.stringify({ c: contaId, e: Date.now() + DIAS_SESSAO * 864e5 })).toString('base64url');
+/** Sessão do painel: conta e usuário. Sessão antiga (de antes dos usuários) não tem usuário: vale o principal. */
+export function criarSessao(contaId, usuarioId = null) {
+  const corpo = Buffer.from(JSON.stringify({ c: contaId, u: usuarioId, e: Date.now() + DIAS_SESSAO * 864e5 })).toString('base64url');
   return `${corpo}.${assinar(corpo)}`;
 }
-/** Devolve o id da conta ou null. */
+/** Devolve { conta, usuario } (usuario pode ser null) ou null. */
 export function lerSessao(valor) {
   const [corpo, assinatura] = String(valor ?? '').split('.');
   if (!corpo || !assinatura) return null;
   const a = Buffer.from(assinatura), b = Buffer.from(assinar(corpo));
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
-    const { c, e } = JSON.parse(Buffer.from(corpo, 'base64url').toString());
-    return e > Date.now() ? c : null;
+    const { c, u, e } = JSON.parse(Buffer.from(corpo, 'base64url').toString());
+    return e > Date.now() && c ? { conta: c, usuario: u ?? null } : null;
   } catch { return null; }
 }
 

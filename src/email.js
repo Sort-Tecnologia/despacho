@@ -49,7 +49,7 @@ ${linhas ? `<table role="presentation" cellpadding="0" cellspacing="0" style="ma
 
 /**
  * Os modelos. `dados` vem do servidor (nunca texto livre do painel).
- * - acesso: { conta, senha, link }       dados de acesso de uma conta nova ou senha nova
+ * - acesso: { conta, usuario, senha, link }  dados de acesso (usuario em branco = o login principal da conta)
  * - entregador: { nome, link }           aplicativo do entregador (todas as rotas dele)
  * - rota: { rota, link }                 link avulso de uma rota
  * - acompanhamento: { link }             para quem vai receber acompanhar a entrega
@@ -60,7 +60,7 @@ function montar(modelo, d) {
       assunto: 'Seu acesso ao Vapt',
       titulo: 'Seu acesso ao Vapt',
       paragrafos: ['Sua conta no Vapt está pronta. Use os dados abaixo para entrar.', 'A senha é provisória: no primeiro acesso, o sistema pede para você escolher a sua.'],
-      detalhes: [['Conta', d.conta], ['Senha', d.senha]], link: d.link };
+      detalhes: [['Conta', d.conta], ...(d.usuario ? [['Usuário', d.usuario]] : []), ['Senha', d.senha]], link: d.link };
     case 'entregador': return {
       assunto: 'Suas rotas no Vapt',
       titulo: `Olá${d.nome ? `, ${d.nome}` : ''}! Suas rotas estão no Vapt`,

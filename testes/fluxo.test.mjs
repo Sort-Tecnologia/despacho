@@ -5,7 +5,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { URL_DONO, encerrarBanco } from '../src/banco.js';
-import { hashSenha } from '../src/seguranca.js';
+import { hashSenha, criarSessao } from '../src/seguranca.js';
 import { servidor, reordenacoesEmCurso } from '../src/servidor.js';
 import { assinar } from '../src/aovivo.js';
 import { buscasEmCurso } from '../src/pontos.js';
@@ -864,4 +864,59 @@ test('envio por e-mail: valida endereço e link, recusa sem servidor configurado
   assert.equal((await chamar('/api/email', { metodo: 'POST', cookie, corpo: { para: 'a@b.com', link: `${base}/m/abc` } })).status, 503);
   const h = previa('acesso', { conta: 'imago', senha: 'S3nh4<x>', link: 'https://vapt.sortecnologia.com.br/entrar' });
   for (const trecho of ['Acesse aqui o sistema', 'cid:vapt', 'cid:sort', 'Sort Tecnologia', 'S3nh4&lt;x&gt;', 'https://vapt.sortecnologia.com.br/entrar']) assert.ok(h.includes(trecho), trecho);
+});
+
+test('usuários da conta: login próprio, papéis, desativação, isolamento entre contas, sessão antiga e registro de quem fez', async () => {
+  const admin = await entrar(contas.a);
+  // o login de sempre (sem usuário) é o principal, administrador
+  const eu = (await chamar('/api/eu', { cookie: admin })).dados;
+  assert.deepEqual([eu.usuario.login, eu.usuario.papel, eu.usuario.principal], [contas.a, 'administrador', true]);
+
+  // o administrador cria uma operadora; a senha é provisória
+  const julia = (await chamar('/api/usuarios', { metodo: 'POST', cookie: admin, corpo: { nome: 'Júlia Teste', login: 'julia', papel: 'operador' } })).dados;
+  assert.equal(julia.conta, contas.a);
+  assert.equal((await chamar('/api/usuarios', { metodo: 'POST', cookie: admin, corpo: { nome: 'Outra', login: 'julia' } })).status, 409);
+  assert.equal((await chamar('/api/usuarios', { metodo: 'POST', cookie: admin, corpo: { nome: 'Inválido', login: 'Com Espaço' } })).status, 400);
+  const entrada = await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, usuario: 'JULIA', senha: julia.senha } });
+  assert.equal(entrada.dados.trocar_senha, true);
+  const cj = entrada.cookie;
+  assert.equal((await chamar('/api/conta/senha', { metodo: 'POST', cookie: cj, corpo: { atual: julia.senha, nova: 'senha-da-julia' } })).status, 200);
+  const cj2 = (await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, usuario: 'julia', senha: 'senha-da-julia' } })).cookie;
+  // a senha da conta (principal) não mudou
+  assert.ok(await entrar(contas.a));
+
+  // mesmos dados: o que a Júlia cria, o administrador vê
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie: cj2, corpo: { nome: `Da Júlia ${SUFIXO}` } })).dados;
+  assert.ok((await chamar('/api/operacoes', { cookie: admin })).dados.some((o) => o.id === op.id));
+  // operadora não gerencia usuários
+  assert.equal((await chamar('/api/usuarios', { cookie: cj2 })).status, 403);
+  assert.equal((await chamar('/api/usuarios', { metodo: 'POST', cookie: cj2, corpo: { nome: 'X', login: 'xx' } })).status, 403);
+
+  // quem fez o quê
+  const hist = (await chamar('/api/alteracoes', { cookie: admin })).dados;
+  assert.ok(hist.some((a) => a.usuario === 'Júlia Teste' && a.acao === 'Criou operação' && a.detalhe.id === op.id));
+
+  // isolamento: a conta B não enxerga nem mexe nos usuários da A
+  const outra = await entrar(contas.b);
+  assert.ok(!(await chamar('/api/usuarios', { cookie: outra })).dados.some((u) => u.login === 'julia'));
+  assert.equal((await chamar(`/api/usuarios/${julia.id}`, { metodo: 'PATCH', cookie: outra, corpo: { ativo: false } })).status, 404);
+  assert.ok(!(await chamar('/api/operacoes', { cookie: outra })).dados.some((o) => o.id === op.id));
+
+  // o administrador não se desativa nem se rebaixa
+  assert.equal((await chamar(`/api/usuarios/${(await chamar('/api/usuarios', { cookie: admin })).dados.find((u) => u.principal).id}`, { metodo: 'PATCH', cookie: admin, corpo: { ativo: false } })).status, 400);
+  // senha nova para a Júlia volta a ser provisória
+  const nova = (await chamar(`/api/usuarios/${julia.id}/senha`, { metodo: 'POST', cookie: admin })).dados;
+  assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, usuario: 'julia', senha: nova.senha } })).dados.trocar_senha, true);
+  // desativada, perde o acesso na hora (inclusive a sessão aberta)
+  assert.equal((await chamar(`/api/usuarios/${julia.id}`, { metodo: 'PATCH', cookie: admin, corpo: { ativo: false } })).status, 200);
+  assert.equal((await chamar('/api/operacoes', { cookie: cj2 })).status, 401);
+  assert.equal((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, usuario: 'julia', senha: nova.senha } })).status, 401);
+
+  // sessão de antes dos usuários (só a conta) vale como o principal
+  const contaA = (await dono.query('SELECT id FROM despacho.contas WHERE slug = $1', [contas.a])).rows[0].id;
+  assert.equal((await chamar('/api/eu', { cookie: `sessao=${criarSessao(contaA)}` })).dados.usuario.principal, true);
+  // a senha da conta trocada pelos caminhos antigos (desenvolvedor, criar-conta) vale para o principal
+  await dono.query('UPDATE despacho.contas SET senha_hash = $1 WHERE id = $2', [hashSenha('trocada-pelo-dev'), contaA]);
+  assert.ok((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, senha: 'trocada-pelo-dev' } })).cookie);
+  await dono.query('UPDATE despacho.contas SET senha_hash = $1 WHERE id = $2', [hashSenha(SENHA), contaA]);
 });

@@ -1215,19 +1215,95 @@ async function gavetaContas(aviso = null) {
 }
 
 // ── Configurações da própria conta ──────────────────────────────────────────
-function gavetaConfiguracoes(conta, primeiroAcesso = false) {
+// ── Usuários da conta (o administrador da conta vê) ─────────────────────────
+const PAPEIS = { administrador: 'Administrador', operador: 'Operador' };
+/** Dados de acesso recém-gerados de um usuário: aparecem uma vez, com Copiar, WhatsApp e e-mail. */
+function caixaSenhaUsuario(r, titulo) {
+  const texto = `Vapt: ${location.origin}/entrar
+Conta: ${r.conta}
+Usuário: ${r.login}
+Senha: ${r.senha}`;
+  return el('div.cartao.pilha', { style: 'margin-bottom:14px;border-color:var(--marca)' },
+    el('h3', titulo),
+    el('p', 'Conta: ', el('b', r.conta), el('br'), 'Usuário: ', el('b', r.login), el('br'), 'Senha: ', el('b', { style: 'font-family:ui-monospace,monospace;font-size:17px' }, r.senha)),
+    el('p.suave.pequeno', 'Senha provisória: vale para o primeiro acesso, quando a pessoa escolhe a dela. Anote ou envie agora: ela não aparece de novo.'),
+    el('div.linha',
+      el('button', { onclick: async () => { await navigator.clipboard.writeText(texto).catch(() => {}); recado('Copiado.'); } }, 'Copiar'),
+      el('a.botao', { href: `https://wa.me/?text=${encodeURIComponent(texto)}`, target: '_blank', rel: 'noopener' }, 'Enviar por WhatsApp'),
+      ...botaoEmail({ modelo: 'acesso', conta: r.conta, usuario: r.login, senha: r.senha })));
+}
+async function gavetaUsuarios(eu, aviso = null) {
+  const usuarios = await api('/api/usuarios');
+  const nome = el('input', { placeholder: 'ex.: Júlia Souza', maxlength: 80 });
+  const login = el('input', { placeholder: 'ex.: julia', autocapitalize: 'none', spellcheck: false, maxlength: 40 });
+  // sugere o login a partir do primeiro nome
+  nome.addEventListener('input', () => { if (!login.dataset.mexeu) login.value = nome.value.trim().split(/\s+/)[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9._-]/g, ''); });
+  login.addEventListener('input', () => { login.dataset.mexeu = '1'; });
+  const papel = el('select', el('option', { value: 'operador' }, 'Operador: usa o painel'), el('option', { value: 'administrador' }, 'Administrador: também gerencia usuários'));
+  const criar = el('button.principal', { onclick: () => agir(criar, async () => {
+    const r = await api('/api/usuarios', { metodo: 'POST', corpo: { nome: nome.value, login: login.value, papel: papel.value } });
+    gavetaUsuarios(eu, caixaSenhaUsuario(r, `Usuário criado: ${r.nome}`));
+  }) }, 'Criar usuário');
+  const linha = (u) => {
+    const eh = u.id === eu.usuario.id;
+    const novaS = el('button', { onclick: () => agir(novaS, async () => {
+      if (!confirm(`Gerar senha nova para ${u.nome}? A senha atual deixa de valer.`)) return;
+      const r = await api(`/api/usuarios/${u.id}/senha`, { metodo: 'POST' });
+      gavetaUsuarios(eu, caixaSenhaUsuario(r, `Senha nova: ${r.nome}`));
+    }) }, 'Senha nova');
+    const trocarPapel = el('button', { onclick: () => agir(trocarPapel, async () => {
+      await api(`/api/usuarios/${u.id}`, { metodo: 'PATCH', corpo: { papel: u.papel === 'administrador' ? 'operador' : 'administrador' } });
+      gavetaUsuarios(eu);
+    }) }, u.papel === 'administrador' ? 'Tornar operador' : 'Tornar administrador');
+    const ativar = el('button' + (u.ativo ? '.perigo' : ''), { onclick: () => agir(ativar, async () => {
+      if (u.ativo && !confirm(`Desativar ${u.nome}? A pessoa perde o acesso na hora.`)) return;
+      await api(`/api/usuarios/${u.id}`, { metodo: 'PATCH', corpo: { ativo: !u.ativo } });
+      gavetaUsuarios(eu);
+    }) }, u.ativo ? 'Desativar' : 'Reativar');
+    return el('div.item', { style: 'flex-wrap:wrap' + (u.ativo ? '' : ';opacity:.6') },
+      el('div.corpo', el('div.titulo', u.nome, eh ? el('span.suave', ' (você)') : null),
+        el('div.sub', [`usuário ${u.login}${u.principal ? ' (acesso principal)' : ''}`, PAPEIS[u.papel], u.ativo ? null : 'desativado',
+          u.ultimo_acesso_em ? `último acesso ${new Date(u.ultimo_acesso_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'nunca entrou'].filter(Boolean).join(' · '))),
+      eh ? null : el('div.linha', { style: 'gap:6px' }, u.ativo ? novaS : null, u.ativo ? trocarPapel : null, ativar));
+  };
+  abrirGaveta('Usuários da conta', el('div',
+    aviso,
+    el('p.suave', { style: 'margin-bottom:14px' }, 'Todos os usuários trabalham nas mesmas operações, locais, entregas e rotas da conta, cada um com o seu login. Cada alteração fica registrada com o nome de quem fez.'),
+    el('div.lista', usuarios.map(linha)),
+    el('div.secao', el('h3', { style: 'margin-bottom:10px' }, 'Novo usuário'),
+      campo('Nome da pessoa', nome), campo('Usuário (login)', login), campo('Papel', papel), criar)));
+}
+
+/** Quem fez o quê: as últimas alterações da conta, pelo painel. */
+async function gavetaHistorico() {
+  const lista = await api('/api/alteracoes?limite=200');
+  const quando = (d) => new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const alvo = (d) => [d.nome, d.login, d.entregas != null ? plural(d.entregas, 'entrega', 'entregas') : null, d.rotas != null && typeof d.rotas === 'number' ? plural(d.rotas, 'rota', 'rotas') : null].filter(Boolean).join(' · ');
+  abrirGaveta('Histórico de alterações', el('div',
+    el('p.suave', { style: 'margin-bottom:14px' }, 'As últimas alterações feitas pelo painel, com o nome de quem fez. O que o entregador registra na rua fica na própria entrega.'),
+    lista.length ? el('div.lista', lista.map((a) => el('div.item', el('div.corpo', el('div.titulo', a.acao, alvo(a.detalhe) ? el('span.suave', ` · ${alvo(a.detalhe)}`) : null),
+      el('div.sub', `${a.usuario || 'sem nome'} · ${quando(a.em)}`)))))
+      : el('div.vazio', 'Nenhuma alteração registrada ainda.')));
+}
+
+function gavetaConfiguracoes(eu, primeiroAcesso = false) {
+  const conta = eu.conta, usuario = eu.usuario;
   const atual = el('input', { type: 'password', autocomplete: 'current-password' });
   const nova = el('input', { type: 'password', autocomplete: 'new-password', minlength: 8 });
   const repetir = el('input', { type: 'password', autocomplete: 'new-password', minlength: 8 });
   const salvar = el('button.principal', { onclick: () => agir(salvar, async () => {
     if (nova.value !== repetir.value) throw new Error('As duas senhas novas não são iguais.');
     await api('/api/conta/senha', { metodo: 'POST', corpo: { atual: atual.value, nova: nova.value } });
-    conta.senha_provisoria = false;
+    usuario.senha_provisoria = false;
     fecharGaveta();
     recado('Senha trocada.');
   }) }, 'Trocar senha');
   abrirGaveta(primeiroAcesso ? 'Crie sua senha' : 'Configurações', el('div',
-    el('div.entre', { style: 'margin-bottom:14px' }, el('p.suave.pequeno', `Conta ${conta.slug} · ${conta.nome}`), el('button', { onclick: sair }, 'Sair')),
+    el('div.entre', { style: 'margin-bottom:14px' }, el('p.suave.pequeno', `${usuario.nome} (usuário ${usuario.login}, ${PAPEIS[usuario.papel].toLowerCase()}) · conta ${conta.slug}`), el('button', { onclick: sair }, 'Sair')),
+    !primeiroAcesso ? el('div.secao', { style: 'margin-top:0' }, el('h3', { style: 'margin-bottom:6px' }, 'Equipe'),
+      el('p.suave.pequeno', { style: 'margin-bottom:10px' }, usuario.papel === 'administrador' ? 'Cada pessoa com o seu login, nos mesmos dados da conta.' : 'Quem mexeu no quê, pelo painel.'),
+      el('div.linha', usuario.papel === 'administrador' ? el('button', { onclick: () => gavetaUsuarios(eu) }, 'Usuários da conta') : null,
+        el('button', { onclick: () => gavetaHistorico() }, 'Histórico de alterações'))) : null,
     conta.desenvolvedor && !primeiroAcesso ? el('div.secao', { style: 'margin-top:0' }, el('h3', { style: 'margin-bottom:6px' }, 'Contas'),
       el('p.suave.pequeno', { style: 'margin-bottom:10px' }, 'Criar contas para outras pessoas e gerar senha provisória.'),
       el('button', { onclick: () => gavetaContas() }, 'Gerenciar contas')) : null,
@@ -1241,11 +1317,11 @@ function gavetaConfiguracoes(conta, primeiroAcesso = false) {
 // ── partida ─────────────────────────────────────────────────────────────────
 agir(null, async () => {
   const eu = await api('/api/eu');
-  document.getElementById('conta').textContent = eu.conta.nome;
-  // nome da conta no topo: abre as configurações (senha, contas para o desenvolvedor, sair). Um botão só cabe no celular.
-  document.getElementById('menu-conta').addEventListener('click', () => gavetaConfiguracoes(eu.conta));
+  // no topo: quem está usando (e a conta, quando não é o acesso principal). Abre as configurações.
+  document.getElementById('conta').textContent = eu.usuario.principal ? eu.conta.nome : `${eu.usuario.nome} · ${eu.conta.nome}`;
+  document.getElementById('menu-conta').addEventListener('click', () => gavetaConfiguracoes(eu));
   // ainda com a senha provisória (fechou a tela de entrada no meio): pede a senha nova antes de qualquer coisa
-  if (eu.conta.senha_provisoria) gavetaConfiguracoes(eu.conta, true);
+  if (eu.usuario.senha_provisoria) gavetaConfiguracoes(eu, true);
   await carregarOperacoes();
   irPara('inicio');
   ligarAoVivo();

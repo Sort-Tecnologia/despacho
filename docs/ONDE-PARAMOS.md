@@ -1,5 +1,21 @@
 # Onde paramos
 
+## 08/12/2026 (tarde): usuários por conta, e-mail, partida avulsa, apagar operação
+
+- **Usuários dentro da conta** (migração `20261208140000_usuarios.sql`): tabela de plataforma `usuarios` (login por
+  conta, papel administrador/operador, ativo, senha provisória). O login antigo de cada conta virou o usuário
+  principal (login = identificador da conta); um gatilho em `contas` cria o principal em conta nova e leva para ele
+  a senha da conta quando ela muda pelos caminhos antigos. Sessão = conta + usuário (sessão antiga vale como o
+  principal); o usuário é conferido a cada pedido (desativado perde o acesso na hora). Entrada: Conta + Usuário
+  (em branco = principal) + Senha, em vapt.sortecnologia.com.br/entrar (não há login por subdomínio).
+  Configurações → Equipe: "Usuários da conta" (administrador) e "Histórico de alterações" (todos).
+- **Registro de quem fez o quê**: tabela `alteracoes` (RLS por conta), gravada automaticamente para toda ação do
+  painel listada em `ACOES` (servidor.js), sem o corpo do pedido.
+- **Envio por e-mail** (`src/email.js`): dados de acesso, link do entregador/rota e acompanhamento, com logo do
+  Vapt, botão "Acesse aqui o sistema" e assinatura da Sort. Precisa das variáveis SMTP_* no EasyPanel.
+- **Ponto de partida avulso por rota**, **apagar operação** e **redefinir a senha do developer** pelo EasyPanel.
+
+
 ## 08/12/2026: virou Vapt, produto da Sort
 
 - Repositório transferido para `Sort-Tecnologia/despacho` (privado).
