@@ -406,6 +406,87 @@ export async function registrarDesfecho(q, entregaId, d, autor) {
   if (e.rota_id) await fecharRotaSeAcabou(q, e.rota_id);
 }
 
+/**
+ * Mudou de endereço e quem estava lá disse para onde: a entrega segue direto para o lugar novo, sem esperar a
+ * central. A ordem de preferência:
+ *   1. o lugar novo já é uma parada desta rota          a entrega passa para essa parada
+ *   2. o lugar novo já é parada de outra rota aberta    a entrega passa para aquela rota
+ *   3. `incluir` e o lugar novo tem ponto no mapa       vira parada nova desta rota (a ordem é refeita depois)
+ *   4. senão                                            fica na fila, já com o local novo, para a próxima rota
+ * Chamada logo depois de `registrarDesfecho(... 'mudou_endereco')`, que deixou a entrega pendente e sem local.
+ * Devolve { destino: 'parada' | 'outra_rota' | 'nova_parada' | 'fila', ... } para o aviso de quem registrou.
+ */
+export async function encaminharMudanca(q, entregaId, rotaId, d, autor) {
+  const e = await q.um('SELECT * FROM entregas WHERE id = $1', [entregaId]);
+  exigir(e && e.estado === 'pendente' && e.desfecho === 'mudou_endereco', 'Essa entrega não está esperando endereço novo.', 409);
+  const nome = String(d.local_nome ?? '').trim().slice(0, 200);
+  let localId = d.local_id ? Number(d.local_id) : null;
+  if (localId) exigir(await q.um('SELECT 1 FROM locais WHERE id = $1', [localId]), 'Local não encontrado.', 404);
+  else if (nome) {
+    localId = await garantirLocal(q, nome, pareceEndereco(nome) ? { endereco: nome } : {});
+    if (pareceEndereco(nome)) await q("UPDATE locais SET endereco = $1 WHERE id = $2 AND endereco = ''", [nome, localId]);
+  }
+  if (!localId) return { destino: 'fila', sem_local: true };
+  const local = await q.um('SELECT id, nome, lat, endereco FROM locais WHERE id = $1', [localId]);
+  await garantirEndereco(q, e.destinatario_id, localId, '');
+  await q('UPDATE entregas SET local_id = $1, complemento = $2 WHERE id = $3', [localId, '', entregaId]);
+  await evento(q, entregaId, 'mudanca_local', { de: null, para: localId, pela_rua: true }, autor, rotaId);
+  const procurar = local.lat == null && !!local.endereco;
+
+  // 1 e 2: já existe uma parada ali, nesta rota (de preferência) ou em outra que ainda não terminou
+  const ja = await q.um(
+    `SELECT r.id, r.nome, r.estado,
+            EXISTS (SELECT 1 FROM entregas x WHERE x.rota_id = r.id AND x.local_id = p.local_id AND x.estado = 'em_rota') AS aberta
+       FROM paradas p JOIN rotas r ON r.id = p.rota_id
+      WHERE p.local_id = $1 AND r.operacao_id = $2 AND (r.estado IN ('montando', 'liberada') OR r.id = $3)
+      ORDER BY (r.id = $3) DESC, (r.estado = 'liberada') DESC, r.id LIMIT 1`, [localId, e.operacao_id, rotaId ?? 0]);
+  if (ja) {
+    await q("UPDATE entregas SET estado = 'em_rota', rota_id = $1 WHERE id = $2", [ja.id, entregaId]);
+    await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'concluida'", [ja.id]);
+    // parada que já tinha sido feita volta a ter o que entregar: numa rota na rua, a ordem do que falta é refeita
+    return { destino: ja.id === rotaId ? 'parada' : 'outra_rota', rota_id: ja.id, rota_nome: ja.nome, local: local.nome, reordenar: !ja.aberta && ja.estado !== 'montando' ? ja.id : null };
+  }
+
+  // 3: parada nova nesta rota, no fim; a ordem boa vem da reordenação a partir de onde o entregador está
+  if (d.incluir && rotaId && local.lat != null) {
+    const rota = await q.um('SELECT operacao_id FROM rotas WHERE id = $1', [rotaId]);
+    if (rota?.operacao_id === e.operacao_id) {
+      const fim = await q.um('SELECT coalesce(max(ordem), 0) AS n FROM paradas WHERE rota_id = $1', [rotaId]);
+      await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [rotaId, localId, fim.n + 1]);
+      await q("UPDATE entregas SET estado = 'em_rota', rota_id = $1 WHERE id = $2", [rotaId, entregaId]);
+      await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'concluida'", [rotaId]);
+      return { destino: 'nova_parada', rota_id: rotaId, local: local.nome, reordenar: rotaId };
+    }
+  }
+  // 4: fila, já no lugar novo (endereço escrito na hora ainda sem ponto: a busca no mapa roda depois)
+  return { destino: 'fila', local: local.nome, procurar, sem_ponto: local.lat == null, operacao_id: e.operacao_id };
+}
+
+/**
+ * Lugares para onde o destinatário pode ter ido, para o entregador escolher com um toque: os endereços que já se
+ * conhecem dele e, com `busca`, os locais cujo nome ou endereço contém o texto. Cada um diz se já é parada desta
+ * rota ou de outra rota aberta (é para lá que a entrega iria).
+ */
+export async function destinosDeMudanca(q, entregaId, rotaId, busca = '') {
+  const e = await q.um('SELECT destinatario_id, operacao_id, local_id FROM entregas WHERE id = $1', [entregaId]);
+  exigir(e, 'Entrega não encontrada.', 404);
+  const termo = chave(busca);
+  const linhas = await q(
+    `SELECT l.id, l.nome, l.endereco, (l.lat IS NOT NULL) AS no_mapa,
+            (en.id IS NOT NULL AND en.estado <> 'falhou') AS conhecido,
+            (SELECT r.nome FROM paradas p JOIN rotas r ON r.id = p.rota_id
+              WHERE p.local_id = l.id AND r.operacao_id = $2 AND (r.estado IN ('montando', 'liberada') OR r.id = $3)
+              ORDER BY (r.id = $3) DESC, r.id LIMIT 1) AS rota_nome,
+            EXISTS (SELECT 1 FROM paradas p WHERE p.local_id = l.id AND p.rota_id = $3) AS nesta_rota
+       FROM locais l LEFT JOIN enderecos en ON en.local_id = l.id AND en.destinatario_id = $1
+      WHERE l.id IS DISTINCT FROM $4 AND NOT l.partida
+        AND (($5 = '' AND en.id IS NOT NULL AND en.estado <> 'falhou')
+          OR ($5 <> '' AND (l.chave LIKE '%' || $5 || '%' OR lower(l.endereco) LIKE '%' || lower($6) || '%')))
+      ORDER BY (en.id IS NOT NULL AND en.estado <> 'falhou') DESC, (SELECT 1 FROM paradas p WHERE p.local_id = l.id AND p.rota_id = $3) IS NULL, l.favorito DESC, l.nome
+      LIMIT 8`, [e.destinatario_id, e.operacao_id, rotaId ?? 0, e.local_id, termo, String(busca).trim()]);
+  return linhas;
+}
+
 function posicaoDoRegistro(d) {
   if (d.lat == null || d.lng == null) return null;
   const lat = Number(d.lat), lng = Number(d.lng);
@@ -803,6 +884,15 @@ export async function editarRota(q, rotaId, d) {
     if (algoFeito) await atualizarTrajeto(q, rotaId); else await ordenar(q, rotaId);
   }
   if (d.estado === 'liberada') await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'montando'", [rotaId]);
+  // Voltar para a separação: a rota liberada sai do aplicativo do entregador e volta a ser montada, com as
+  // entregas que faltam. Não conta atraso nem espera posição; o que já foi entregue continua registrado.
+  if (d.estado === 'montando') {
+    const r = await q.um('SELECT estado FROM rotas WHERE id = $1', [rotaId]);
+    exigir(r.estado === 'liberada', r.estado === 'concluida' ? 'A rota já foi concluída.' : 'A rota já está em separação.', 409);
+    await q(`UPDATE rotas SET estado = 'montando', posicao_lat = NULL, posicao_lng = NULL, posicao_precisao = NULL, posicao_em = NULL, iniciada_em = NULL
+              WHERE id = $1`, [rotaId]);
+    await q('UPDATE paradas SET adiada_em = NULL WHERE rota_id = $1', [rotaId]);
+  }
 }
 
 /**

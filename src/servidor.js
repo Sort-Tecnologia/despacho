@@ -486,7 +486,14 @@ rota('GET', '/api/a/:codigo', 'acompanhamento', async (c) => ({
 
 // rotas de entrega
 rota('GET', '/api/rotas/:id', 'painel', (c) => R.detalheRota(c.q, numero(c.p.id)));
-rota('PATCH', '/api/rotas/:id', 'painel', async (c) => { await R.editarRota(c.q, numero(c.p.id), await corpoJson(c.req)); c.avisar({ tipo: 'rotas' }); return R.detalheRota(c.q, numero(c.p.id)); });
+rota('PATCH', '/api/rotas/:id', 'painel', async (c) => {
+  const id = numero(c.p.id), d = await corpoJson(c.req);
+  await R.editarRota(c.q, id, d);
+  // voltou para a separação: o link avulso da rota deixa de abrir (o aplicativo do entregador já esconde rota em montagem)
+  if (d.estado === 'montando') await plataforma('UPDATE links SET revogado_em = now() WHERE conta_id = $1 AND rota_id = $2 AND revogado_em IS NULL', [c.conta, id]);
+  c.avisar({ tipo: 'rotas' });
+  return R.detalheRota(c.q, id);
+});
 rota('DELETE', '/api/rotas/:id', 'painel', async (c) => {
   const id = numero(c.p.id);
   const voltaram = await R.desfazerRota(c.q, id);
@@ -545,9 +552,24 @@ rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => 
   await R.registrarDesfecho(c.q, id, { ...d, foto, assinatura }, quem);
   const nome = (await c.q.um('SELECT t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]))?.nome;
   c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, entrega_id: id, desfecho: d.desfecho, nome, recebido_por: String(d.recebido_por ?? '').slice(0, 120), autor: quem });
+  // mudou e disse para onde: a entrega já segue para o lugar novo (parada desta rota, outra rota ou a fila)
+  const mudanca = d.desfecho === 'mudou_endereco' && (d.novo_local_id || String(d.novo_local ?? '').trim())
+    ? await R.encaminharMudanca(c.q, id, c.rotaId, { local_id: d.novo_local_id, local_nome: d.novo_local, incluir: d.incluir !== false }, quem) : null;
+  if (mudanca) {
+    c.avisar({ tipo: 'rotas' });
+    if (mudanca.procurar) c.depois(() => procurarPontos(c.conta, mudanca.operacao_id));
+    if (mudanca.reordenar) c.depois(() => reordenarDepois(c.conta, mudanca.reordenar));
+  }
   const furou = !!e.local_id && await R.furouAOrdem(c.q, c.rotaId, [e.local_id]);
   if (furou) c.depois(() => reordenarDepois(c.conta, c.rotaId));
-  return { ok: true, reordenando: furou };
+  return { ok: true, reordenando: furou || mudanca?.reordenar === c.rotaId, mudanca };
+});
+// para onde a pessoa pode ter mudado: endereços já conhecidos dela e, com ?busca=, locais pelo nome ou endereço
+rota('GET', '/api/e/:codigo/entregas/:id/destinos', 'entregador', async (c) => {
+  const id = numero(c.p.id);
+  const e = await c.q.um('SELECT rota_id FROM entregas WHERE id = $1', [id]);
+  if (!e || e.rota_id !== c.rotaId) throw new R.Recusa('Essa entrega não está nesta rota.', 404);
+  return R.destinosDeMudanca(c.q, id, c.rotaId, String(c.url.searchParams.get('busca') ?? '').slice(0, 80));
 });
 // várias entregas da rota de uma vez, com o mesmo desfecho (a recepção recebe por todos; a clínica está fechada)
 rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {

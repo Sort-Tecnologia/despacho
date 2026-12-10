@@ -516,6 +516,60 @@ test('entregador sai do roteiro: deixa uma parada para depois e o que falta é r
   parar();
 });
 
+test('mudou de endereço: a entrega segue sozinha para o lugar novo (parada da rota, outra rota, parada nova ou fila)', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Mudanças' } })).dados;
+  const nomes = ['Consultorio A', 'Consultorio B', 'Consultorio C', 'Consultorio D', 'Consultorio E'];
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: ['nome;documento;local',
+    'Medico Um;9701/PB;Consultorio A', 'Medico Dois;9702/PB;Consultorio A', 'Medico Tres;9703/PB;Consultorio A', 'Medico Quatro;9704/PB;Consultorio B',
+    'Medico Cinco;9705/PB;Consultorio C', 'Medico Seis;9706/PB;Consultorio D', 'Medico Sete;9707/PB;Consultorio E'].join('\n') } });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados;
+  const [a, b, c, d, e] = nomes.map((n) => locais.find((l) => l.nome === n));
+  for (const [l, lng] of [[a, -35.88], [b, -35.87], [c, -35.86], [d, -35.85], [e, -35.84]]) await chamar(`/api/locais/${l.id}`, { metodo: 'PATCH', cookie, corpo: { lat: -7.22, lng } });
+  // rota 1: A, B e C; rota 2: D. O E fica fora de rota.
+  const rota1 = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-14', local_ids: [a.id, b.id, c.id], incluir_a_confirmar: true } })).dados;
+  const rota2 = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-14', local_ids: [d.id], incluir_a_confirmar: true } })).dados;
+  const codigo = (await chamar(`/api/rotas/${rota1.id}/link`, { metodo: 'POST', cookie })).dados.link.split('/e/')[1];
+  const vista = async () => (await chamar(`/api/e/${codigo}`)).dados;
+  const idDe = async (nome) => (await vista()).paradas.flatMap((p) => p.entregas).find((x) => x.nome === nome).id;
+  const mudar = async (nome, corpo) => (await chamar(`/api/e/${codigo}/entregas/${await idDe(nome)}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'mudou_endereco', ...corpo } }));
+
+  // sugestões: buscar "consultorio c" acha o C e diz que ele já é parada desta rota
+  const sug = (await chamar(`/api/e/${codigo}/entregas/${await idDe('Medico Um')}/destinos?busca=consultorio%20c`)).dados;
+  assert.ok(sug.some((l) => l.id === c.id && l.nesta_rota));
+
+  // 1. mudou do A para o C, que está mais adiante nesta rota: a entrega passa para a parada do C
+  let r = (await mudar('Medico Um', { novo_local_id: c.id })).dados;
+  assert.equal(r.mudanca.destino, 'parada');
+  assert.deepEqual((await vista()).paradas.find((p) => p.local_id === c.id).entregas.map((x) => x.nome).sort(), ['Medico Cinco', 'Medico Um']);
+
+  // 2. mudou do A para o D, que está na rota 2: a entrega vai para a rota 2
+  r = (await mudar('Medico Dois', { novo_local: 'Consultorio D' })).dados;
+  assert.deepEqual([r.mudanca.destino, r.mudanca.rota_id], ['outra_rota', rota2.id]);
+  const r2 = (await chamar(`/api/rotas/${rota2.id}`, { cookie })).dados;
+  assert.deepEqual(r2.paradas[0].entregas.map((x) => x.nome).sort(), ['Medico Dois', 'Medico Seis']);
+
+  // 3. mudou para o E, fora de rota, com ponto no mapa: vira parada nova desta rota
+  r = (await mudar('Medico Tres', { novo_local_id: e.id, incluir: true })).dados;
+  assert.equal(r.mudanca.destino, 'nova_parada');
+  await reordenacoesEmCurso();
+  assert.ok((await vista()).paradas.some((p) => p.local_id === e.id && p.entregas.some((x) => x.nome === 'Medico Tres' && x.estado === 'em_rota')));
+
+  // 4. deixar para outra rota, num endereço escrito na hora: fica na fila, já com o local novo
+  r = (await mudar('Medico Quatro', { novo_local: 'Rua Nova, 123', incluir: false })).dados;
+  assert.equal(r.mudanca.destino, 'fila');
+  const fila = (await chamar(`/api/operacoes/${op.id}/entregas`, { cookie })).dados.find((x) => x.nome === 'Medico Quatro');
+  assert.deepEqual([fila.estado, fila.local_nome], ['pendente', 'Rua Nova, 123']);
+
+  // voltar para a separação: a rota sai da rua, o link avulso para de abrir e não conta atraso; libera de novo depois
+  const volta = (await chamar(`/api/rotas/${rota1.id}`, { metodo: 'PATCH', cookie, corpo: { estado: 'montando' } })).dados;
+  assert.equal(volta.estado, 'montando');
+  assert.equal((await chamar(`/api/e/${codigo}`)).status, 404);
+  assert.ok(volta.paradas.some((p) => p.entregas.some((x) => x.estado === 'em_rota')), 'as entregas continuam na rota');
+  assert.equal((await chamar(`/api/rotas/${rota1.id}`, { metodo: 'PATCH', cookie, corpo: { estado: 'montando' } })).status, 409);
+  assert.equal((await chamar(`/api/rotas/${rota1.id}`, { metodo: 'PATCH', cookie, corpo: { estado: 'liberada' } })).dados.estado, 'liberada');
+});
+
 test('aplicativo do entregador: link fixo, só as rotas dele, e o acesso cai quando deve', async () => {
   const cookie = await entrar(contas.a);
   const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Aplicativo' } })).dados;

@@ -629,6 +629,7 @@ async function telaRotas() {
   const temMapa = !!geral?.paradas.some((p) => p.lat != null);
   // prontas para ir para a rua: montadas e já com entregador
   const aLiberar = rotas.filter((r) => r.estado === 'montando' && r.entregador_id);
+  const naoSairam = rotas.filter((r) => r.estado === 'liberada' && r.entregas > 0 && r.faltam === r.entregas);
   tela.className = 'larga';
   tela.replaceChildren(el('div.dupla',
     el('div.coluna',
@@ -641,6 +642,13 @@ async function telaRotas() {
           recado(`${plural(aLiberar.length, 'rota liberada', 'rotas liberadas')}.`);
           telaRotas();
         }) }, `Liberar ${plural(aLiberar.length, 'rota', 'rotas')}`) : null,
+        // liberadas sem nenhuma entrega feita: não saíram de fato; voltam todas de uma vez, sem contar atraso
+        naoSairam.length ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+          if (!confirm(`Voltar para a separação ${naoSairam.length === 1 ? 'a rota liberada que ainda não teve entrega' : `as ${naoSairam.length} rotas liberadas que ainda não tiveram entrega`} (${naoSairam.map((r) => r.nome).join(', ')})? Saem do aplicativo do entregador e param de contar atraso.`)) return;
+          for (const r of naoSairam) await api(`/api/rotas/${r.id}`, { metodo: 'PATCH', corpo: { estado: 'montando' } });
+          recado(`${plural(naoSairam.length, 'rota voltou', 'rotas voltaram')} para a separação.`);
+          telaRotas();
+        }) }, `Voltar ${plural(naoSairam.length, 'rota', 'rotas')} para separação`) : null,
         el('button', { onclick: gavetaNovaRota }, 'Rota manual'),
         rotas.some((r) => !r.entregador_id && r.estado !== 'concluida') ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
           const d = await api(`/api/operacoes/${E.op}/rotas/distribuir`, { metodo: 'POST' });
@@ -1043,6 +1051,11 @@ async function telaRota(id) {
       r.ao_vivo || r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Saída às', saida)),
     el('div.acoes', bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
       el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho'),
+      // não deu tempo de sair (ou o entregador voltou): a rota sai do aplicativo dele e para de contar atraso
+      r.estado === 'liberada' ? el('button', { onclick: (ev) => {
+        if (!confirm('Voltar a rota para a separação? Ela sai do aplicativo do entregador e para de contar atraso. O que já foi entregue continua registrado; o resto fica na rota, para liberar de novo depois.')) return;
+        aplicar({ estado: 'montando' }, ev.currentTarget, 'Rota de volta para a separação.');
+      } }, 'Voltar para separação') : null,
       el('button.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
         if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;
         await api(`/api/rotas/${id}`, { metodo: 'DELETE' }); recado('Rota desfeita.'); E.rota = null; telaRotas();

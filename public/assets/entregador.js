@@ -295,15 +295,50 @@ function quadroAssinatura() {
 
 /** Folha de registro. `lista` tem uma entrega, ou todas as que estão em aberto na parada. */
 function abrirFolha(lista, parada) {
-  const varias = lista.length > 1;
+  const varias = lista.length > 1, lista0 = lista[0];
   const marcadas = new Set(lista.map((e) => e.id));
   let escolhido = 'entregue', foto = '';
   const recebido = el('input', { placeholder: 'Nome de quem recebeu', autocomplete: 'off' });
   const obs = el('input', { placeholder: 'Observação (opcional)', autocomplete: 'off' });
   // Mudou de lugar: o que a recepção disse sobre o novo endereço vai junto do registro e aparece no painel, na
   // entrega que voltou para "sem local". Entregue em outro lugar: o entregador foi até o novo endereço e entregou.
-  const novoLugar = el('input', { placeholder: 'Ex.: agora atende na Clínica X, Rua Y, 123', autocomplete: 'off' });
-  const blocoMudou = el('div.campo', el('label', 'Para onde mudou'), novoLugar);
+  const novoLugar = el('input', { placeholder: 'Nome da clínica ou endereço novo', autocomplete: 'off' });
+  // O lugar novo vira o destino da entrega: se já é parada desta rota (ou de outra), ela vai para lá sozinha;
+  // se não, o entregador escolhe incluir nesta rota ou deixar para a próxima.
+  let destino = null; // lugar escolhido da lista ({ id, nome, nesta_rota, rota_nome, no_mapa })
+  let incluir = true;
+  const sugestoes = el('div.filtros', { style: 'margin-top:8px' });
+  const efeito = el('p.suave.pequeno', { style: 'margin-top:8px' });
+  const bIncluir = el('button', { onclick: () => { incluir = true; mostrarEfeito(); } }, 'Incluir nesta rota');
+  const bDepois = el('button', { onclick: () => { incluir = false; mostrarEfeito(); } }, 'Deixar para outra rota');
+  const escolhaDestino = el('div.opcoes', { style: 'margin-top:8px' }, bIncluir, bDepois);
+  function mostrarEfeito() {
+    const texto = novoLugar.value.trim();
+    const jaTem = destino && (destino.nesta_rota || destino.rota_nome);
+    escolhaDestino.hidden = !texto || !!jaTem;
+    bIncluir.setAttribute('aria-pressed', String(incluir));
+    bDepois.setAttribute('aria-pressed', String(!incluir));
+    efeito.textContent = !texto ? '' : destino?.nesta_rota ? `${destino.nome} já é parada desta rota: a entrega passa para lá.`
+      : destino?.rota_nome ? `${destino.nome} já está na ${destino.rota_nome}: a entrega vai para essa rota.`
+      : incluir ? (destino && !destino.no_mapa ? 'Esse lugar ainda não tem ponto no mapa: a entrega fica para a próxima rota.' : destino ? 'Vira uma parada nova desta rota, na melhor posição.' : 'Se o endereço for achado no mapa, vira parada desta rota; senão, fica para a próxima.')
+      : 'A entrega fica na fila, já com o endereço novo, para a próxima rota.';
+  }
+  const desenharSugestoes = (lista) => sugestoes.replaceChildren(...lista.map((l) => el('button', { 'aria-pressed': String(destino?.id === l.id), onclick: () => { destino = l; novoLugar.value = l.nome; desenharSugestoes(lista); mostrarEfeito(); } },
+    l.nome, l.nesta_rota ? el('span.suave.pequeno', ' · nesta rota') : l.rota_nome ? el('span.suave.pequeno', ` · ${l.rota_nome}`) : l.conhecido ? el('span.suave.pequeno', ' · já atendeu aqui') : null)));
+  let espera = null, pedido = 0;
+  const buscarDestinos = () => {
+    if (varias) return;
+    clearTimeout(espera);
+    espera = setTimeout(async () => {
+      const n = ++pedido;
+      try {
+        const lista = await api(`/api/e/${codigo}/entregas/${lista0.id}/destinos?busca=${encodeURIComponent(novoLugar.value.trim())}`);
+        if (n === pedido) desenharSugestoes(lista);
+      } catch { /* sem sinal: vale o que foi escrito */ }
+    }, 250);
+  };
+  novoLugar.addEventListener('input', () => { destino = null; mostrarEfeito(); buscarDestinos(); });
+  const blocoMudou = el('div.campo', el('label', 'Para onde mudou'), novoLugar, sugestoes, escolhaDestino, efeito);
   const outroLugar = el('input', { placeholder: 'Onde entregou (nome do local ou endereço)', autocomplete: 'off' });
   const campoOutro = el('div.campo', { hidden: true }, el('label', 'Entregue em'), outroLugar);
   const botaoOutro = el('button.liso.pequeno', { onclick: () => { campoOutro.hidden = !campoOutro.hidden; botaoOutro.textContent = campoOutro.hidden ? 'Entreguei em outro endereço' : 'Entreguei no endereço da rota'; if (!campoOutro.hidden) outroLugar.focus(); else outroLugar.value = ''; } }, 'Entreguei em outro endereço');
@@ -333,7 +368,7 @@ function abrirFolha(lista, parada) {
   const DICAS = {
     ausente: volta,
     local_fechado: volta,
-    mudou_endereco: 'Este endereço fica marcado como antigo e a entrega volta para a central definir o novo local.',
+    mudou_endereco: 'Este endereço fica marcado como antigo. Diga para onde mudou e a entrega segue para lá; sem isso, volta para a central definir.',
     nao_atende_mais: 'Use quando a pessoa se aposentou ou deixou de atender. Ela sai das próximas listas.',
     recusou: 'A entrega é encerrada sem sucesso.',
   };
@@ -346,6 +381,7 @@ function abrirFolha(lista, parada) {
     botoes.forEach((b, i) => b.setAttribute('aria-pressed', String(opcoes[i][0] === v)));
     blocoEntregue.hidden = v !== 'entregue';
     blocoMudou.hidden = v !== 'mudou_endereco';
+    if (v === 'mudou_endereco' && !sugestoes.children.length) { buscarDestinos(); mostrarEfeito(); }
     dica.textContent = DICAS[v] ?? '';
     dica.hidden = v === 'entregue';
   }
@@ -358,12 +394,16 @@ function abrirFolha(lista, parada) {
       escolhido === 'mudou_endereco' && novoLugar.value.trim() ? `Novo endereço: ${novoLugar.value.trim()}` : null,
       escolhido === 'entregue' && !campoOutro.hidden && outroLugar.value.trim() ? `Entregue em: ${outroLugar.value.trim()}` : null,
       obs.value.trim() || null].filter(Boolean).join(' · ');
-    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao, foto: escolhido === 'entregue' ? foto : '', assinatura: escolhido === 'entregue' ? assinatura.valor() : '', ...posicaoAgora() };
+    const mudou = escolhido === 'mudou_endereco' && novoLugar.value.trim() ? { novo_local_id: destino?.id ?? null, novo_local: destino ? '' : novoLugar.value.trim(), incluir } : {};
+    const corpo = { desfecho: escolhido, recebido_por: recebido.value.trim().replace(/[\s,]+$/, ''), observacao, foto: escolhido === 'entregue' ? foto : '', assinatura: escolhido === 'entregue' ? assinatura.valor() : '', ...mudou, ...posicaoAgora() };
     const uma = ids.length === 1 ? lista.find((e) => e.id === ids[0]) : null;
+    let aviso = null;
     try {
       const r = uma ? await api(`/api/e/${codigo}/entregas/${uma.id}/desfecho`, { metodo: 'POST', corpo })
         : await api(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { ...corpo, entrega_ids: ids } });
       if (r.reordenando) recarregarEmBreve();
+      if (r.mudanca) aviso = ({ parada: `Passou para a parada ${r.mudanca.local}.`, outra_rota: `Passou para a ${r.mudanca.rota_nome}, em ${r.mudanca.local}.`,
+        nova_parada: `${r.mudanca.local} entrou nesta rota.`, fila: `Fica para a próxima rota, em ${r.mudanca.local ?? 'endereço novo'}.` })[r.mudanca.destino] ?? null;
     } catch (erro) {
       if (!erro.semConexao) throw erro;
       // sem sinal: guarda no celular e segue a rota; vai sozinho quando o sinal voltar
@@ -375,7 +415,7 @@ function abrirFolha(lista, parada) {
       return desenhar();
     }
     fecharFolha();
-    recado(uma ? 'Registrado.' : `${ids.length} entregas registradas.`);
+    recado(aviso ?? (uma ? 'Registrado.' : `${ids.length} entregas registradas.`));
     await carregar();
   }) });
   const resumoNomes = el('span');
