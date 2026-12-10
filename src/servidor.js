@@ -539,6 +539,12 @@ function reordenarDepois(conta, rotaId) {
 /** Para os testes e para o desligamento: espera as reordenações em curso terminarem. */
 export const reordenacoesEmCurso = () => Promise.all([...reordenando]);
 
+// Quem fez o registro: pelo aplicativo, o próprio entregador (numa rota da equipe, cada um aparece com o seu nome e
+// é por esse nome que o desempenho conta); pelo link avulso da rota, o entregador da rota.
+async function quemRegistra(c) {
+  if (c.entregadorNome) return c.entregadorNome;
+  return (await c.q.um("SELECT CASE WHEN r.equipe THEN 'Equipe' ELSE g.nome END AS nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1", [c.rotaId]))?.nome || 'entregador';
+}
 // entregador (acesso pelo código do link)
 rota('GET', '/api/e/:codigo', 'entregador', async (c) => ({ ...(await R.detalheRota(c.q, c.rotaId)), desfechos: R.DESFECHOS }));
 rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => {
@@ -548,7 +554,7 @@ rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => 
   if (!e || e.rota_id !== c.rotaId) throw new R.Recusa('Essa entrega não está nesta rota.', 404);
   const foto = d.desfecho === 'entregue' && d.foto ? salvarFoto(c.conta, id, d.foto) : '';
   const assinatura = d.desfecho === 'entregue' && d.assinatura ? salvarAssinatura(c.conta, id, d.assinatura) : '';
-  const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
+  const quem = await quemRegistra(c);
   await R.registrarDesfecho(c.q, id, { ...d, foto, assinatura }, quem);
   const nome = (await c.q.um('SELECT t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]))?.nome;
   c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, entrega_id: id, desfecho: d.desfecho, nome, recebido_por: String(d.recebido_por ?? '').slice(0, 120), autor: quem });
@@ -578,7 +584,7 @@ rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
   // a mesma foto vale para todas: grava uma vez, com o número da primeira entrega no nome
   const foto = d.desfecho === 'entregue' && d.foto && ids.length ? salvarFoto(c.conta, numero(ids[0]), d.foto) : '';
   const assinatura = d.desfecho === 'entregue' && d.assinatura && ids.length ? salvarAssinatura(c.conta, numero(ids[0]), d.assinatura) : '';
-  const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
+  const quem = await quemRegistra(c);
   const r = await R.registrarDesfechoEmLote(c.q, c.rotaId, ids, { ...d, foto, assinatura }, quem);
   const n = r.registradas.length;
   if (n) c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, desfecho: d.desfecho, autor: quem, recebido_por: String(d.recebido_por ?? '').slice(0, 120), quantas: n,
@@ -590,7 +596,7 @@ rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
 // deixar uma parada para depois: ela vai para o fim da rota e o resto é reordenado a partir de onde ele está
 rota('POST', '/api/e/:codigo/paradas/:local/adiar', 'entregador', async (c) => {
   const r = await R.adiarParada(c.q, c.rotaId, numero(c.p.local));
-  const quem = (await c.q.um('SELECT g.nome FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1', [c.rotaId]))?.nome || 'entregador';
+  const quem = await quemRegistra(c);
   c.avisar({ tipo: 'rotas' });
   c.avisar({ tipo: 'adiada', rota_id: c.rotaId, nome: r.nome, autor: quem });
   return { ok: true };
@@ -722,7 +728,7 @@ async function atender(req, res) {
         const g = await q.um('SELECT nome FROM entregadores WHERE id = $1 AND ativo', [c.entregadorId]);
         if (!g) throw new R.Recusa('Este acesso foi desativado. Fale com quem organiza as entregas.', 404);
         c.entregadorNome = g.nome;
-        if (c.rotaId && !(await q.um("SELECT 1 FROM rotas WHERE id = $1 AND entregador_id = $2 AND estado <> 'montando'", [c.rotaId, c.entregadorId]))) throw new R.Recusa('Essa rota não está mais com você. Volte para a lista de rotas.', 404);
+        if (c.rotaId && !(await q.um("SELECT 1 FROM rotas WHERE id = $1 AND (entregador_id = $2 OR equipe) AND estado <> 'montando'", [c.rotaId, c.entregadorId]))) throw new R.Recusa('Essa rota não está mais com você. Volte para a lista de rotas.', 404);
       }
       const feito = await r.fn(c);
       // quem fez o quê: toda alteração feita pelo painel fica registrada com o usuário (sem o corpo do pedido,

@@ -599,7 +599,7 @@ function alertasDaRota(r) {
   if (r.atraso_min >= ATRASO_MIN) a.push([`Atrasada ${tempoTexto(r.atraso_min * 60)}`, 'erro']);
   if (r.fora_do_horario) a.push([plural(r.fora_do_horario, 'parada fora do horário', 'paradas fora do horário'), 'erro']);
   if (r.estado === 'liberada' && r.ao_vivo && r.posicao_em && Date.now() - new Date(r.posicao_em).getTime() > SEM_POSICAO_MS) a.push([`Sem posição ${haQuanto(r.posicao_em)}`, 'alerta']);
-  if (r.estado === 'liberada' && !r.entregador_id) a.push(['Na rua sem entregador definido', 'alerta']);
+  if (r.estado === 'liberada' && !r.entregador_id && !r.equipe) a.push(['Na rua sem entregador definido', 'alerta']);
   return a;
 }
 const ESTADO_ROTA = { montando: ['Montando', ''], liberada: ['Na rua', 'marca'], concluida: ['Concluída', 'ok'] };
@@ -628,7 +628,7 @@ async function telaRotas() {
       alertasDaRota(r).length ? el('div.linha', { style: 'gap:6px;margin-top:8px' }, alertasDaRota(r).map(([texto, c]) => el('span.etiqueta.' + c, texto))) : null));
   const temMapa = !!geral?.paradas.some((p) => p.lat != null);
   // prontas para ir para a rua: montadas e já com entregador
-  const aLiberar = rotas.filter((r) => r.estado === 'montando' && r.entregador_id);
+  const aLiberar = rotas.filter((r) => r.estado === 'montando' && (r.entregador_id || r.equipe));
   const naoSairam = rotas.filter((r) => r.estado === 'liberada' && r.entregas > 0 && r.faltam === r.entregas);
   tela.className = 'larga';
   tela.replaceChildren(el('div.dupla',
@@ -650,7 +650,7 @@ async function telaRotas() {
           telaRotas();
         }) }, `Voltar ${plural(naoSairam.length, 'rota', 'rotas')} para separação`) : null,
         el('button', { onclick: gavetaNovaRota }, 'Rota manual'),
-        rotas.some((r) => !r.entregador_id && r.estado !== 'concluida') ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
+        rotas.some((r) => !r.entregador_id && !r.equipe && r.estado !== 'concluida') ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
           const d = await api(`/api/operacoes/${E.op}/rotas/distribuir`, { metodo: 'POST' });
           recado(`${plural(d.atribuidas.length, 'rota atribuída', 'rotas atribuídas')}: ${d.atribuidas.map((a) => `${a.rota} → ${a.entregador}`).join(', ')}`.slice(0, 220));
           telaRotas();
@@ -872,7 +872,7 @@ async function gavetaNovaRota() {
   const [locais, entregadores] = await Promise.all([api(`/api/operacoes/${E.op}/locais`), api('/api/entregadores')]);
   const dia = el('input', { type: 'date', value: hojeLocal() });
   const saida = el('input', { type: 'time', value: '08:00' });
-  const entregador = el('select', el('option', { value: '' }, 'Definir depois'), entregadores.map((g) => el('option', { value: g.id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
+  const entregador = el('select', el('option', { value: '' }, 'Definir depois'), el('option', { value: 'equipe' }, 'Toda a equipe'), entregadores.map((g) => el('option', { value: g.id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
   entregador.addEventListener('change', () => agir(null, async () => {
     if (entregador.value !== 'novo') return;
     const n = prompt('Nome do entregador');
@@ -900,7 +900,7 @@ async function gavetaNovaRota() {
   }
   const todosB = el('button.liso', { onclick: () => { const tudo = comEntrega.every((l) => marcados.has(l.id)); comEntrega.forEach((l) => (tudo ? marcados.delete(l.id) : marcados.add(l.id))); desenharLocais(); } }, 'Marcar todos');
   const montar = el('button.principal', { onclick: () => agir(montar, async () => {
-    const r = await api(`/api/operacoes/${E.op}/rotas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, entregador_id: Number(entregador.value) || null, local_ids: [...marcados] } });
+    const r = await api(`/api/operacoes/${E.op}/rotas`, { metodo: 'POST', corpo: { dia: dia.value, saida_min: minDaHora(saida.value) ?? 480, entregador_id: entregador.value === 'equipe' ? 'equipe' : Number(entregador.value) || null, local_ids: [...marcados] } });
     fecharGaveta();
     recado(`Rota montada: ${plural(r.paradas, 'parada', 'paradas')}, ${plural(r.entregas, 'entrega', 'entregas')}.`);
     irPara('rotas', { rota: r.id });
@@ -948,6 +948,7 @@ function blocoLink(link, texto, telefone = '', nome = '') {
  * mostra todas as rotas liberadas para ele). O link avulso mostra só esta rota e serve para quem não usa o aplicativo.
  */
 async function gavetaLinkEntregador(r) {
+  if (r.equipe) return gavetaLinkEquipe(r);
   const entregadores = r.entregador_id ? await api('/api/entregadores') : [];
   const g = entregadores.find((x) => x.id === r.entregador_id);
   const app = g ? (await api(`/api/entregadores/${g.id}/link`, { metodo: 'POST', corpo: {} })).link : null;
@@ -965,6 +966,19 @@ async function gavetaLinkEntregador(r) {
     el('div.secao', el('h3', 'Link só desta rota'),
       el('p.suave.pequeno', { style: 'margin:4px 0 12px' }, 'Para quem não usa o aplicativo. Abre sem senha e mostra apenas esta rota. Gerar outro invalida o anterior.'),
       el('div.pilha', caixaAvulso, el('div', bAvulso)))));
+}
+
+/** Rota da equipe: ela já aparece no aplicativo de cada entregador; a gaveta traz o link fixo de cada um. */
+async function gavetaLinkEquipe(r) {
+  const entregadores = await api('/api/entregadores');
+  const blocos = [];
+  for (const g of entregadores) {
+    const { link } = await api(`/api/entregadores/${g.id}/link`, { metodo: 'POST', corpo: {} });
+    blocos.push(el('div.secao', el('h3', g.nome), blocoLink(link, 'Seu aplicativo de entregas', g.telefone, g.nome)));
+  }
+  abrirGaveta('Rota da equipe', el('div',
+    el('p.suave.pequeno', 'Esta rota aparece no aplicativo de todos os entregadores. Cada entrega fica registrada com o nome de quem registrou, e é assim que o desempenho conta. Quem já tem o aplicativo não precisa de link novo.'),
+    entregadores.length ? blocos : el('p.aviso', 'Nenhum entregador cadastrado.')));
 }
 
 async function telaRota(id) {
@@ -987,16 +1001,17 @@ async function telaRota(id) {
 
   // quem faz a rota: troca aqui mesmo, sem refazer a rota
   const entregador = el('select', { 'aria-label': 'Entregador', style: 'width:auto;min-width:190px' },
-    el('option', { value: '' }, 'Sem entregador'), entregadores.map((g) => el('option', { value: g.id, selected: g.id === r.entregador_id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
+    el('option', { value: '' }, 'Sem entregador'), el('option', { value: 'equipe', selected: !!r.equipe }, 'Toda a equipe'),
+    entregadores.map((g) => el('option', { value: g.id, selected: !r.equipe && g.id === r.entregador_id }, g.nome)), el('option', { value: 'novo' }, '+ Cadastrar entregador'));
   entregador.addEventListener('change', () => agir(entregador, async () => {
     let valor = entregador.value;
     if (valor === 'novo') {
       const n = prompt('Nome do entregador');
-      if (!n?.trim()) { entregador.value = r.entregador_id ?? ''; return; }
+      if (!n?.trim()) { entregador.value = r.equipe ? 'equipe' : r.entregador_id ?? ''; return; }
       valor = (await api('/api/entregadores', { metodo: 'POST', corpo: { nome: n } })).id;
     }
-    await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo: { entregador_id: Number(valor) || null } });
-    recado('Entregador da rota atualizado.');
+    await api(`/api/rotas/${id}`, { metodo: 'PATCH', corpo: { entregador_id: valor === 'equipe' ? 'equipe' : Number(valor) || null } });
+    recado(valor === 'equipe' ? 'A rota aparece no aplicativo de todos os entregadores.' : 'Entregador da rota atualizado.');
     telaRota(id);
   }));
 
@@ -1050,7 +1065,9 @@ async function telaRota(id) {
       r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Dia', dia),
       r.ao_vivo || r.estado === 'concluida' ? null : el('label.linha', { style: 'margin:0;gap:6px;font-size:15px' }, 'Saída às', saida)),
     el('div.acoes', bLink, el('a.botao', { href: `/rotas/${id}/imprimir`, target: '_blank', rel: 'noopener' }, 'Imprimir folha'),
-      el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho'),
+      el('button', { onclick: (ev) => aplicar({ otimizar: true }, ev.currentTarget, 'Paradas reordenadas pelo menor caminho.') }, 'Menor caminho')),
+    // o que tira a rota da rua fica recolhido: não fica lado a lado com o uso de todo dia, onde um toque errado custa caro
+    el('details.mais-acoes', el('summary', 'Mais ações'), el('div.acoes',
       // não deu tempo de sair (ou o entregador voltou): a rota sai do aplicativo dele e para de contar atraso
       r.estado === 'liberada' ? el('button', { onclick: (ev) => {
         if (!confirm('Voltar a rota para a separação? Ela sai do aplicativo do entregador e para de contar atraso. O que já foi entregue continua registrado; o resto fica na rota, para liberar de novo depois.')) return;
@@ -1059,7 +1076,7 @@ async function telaRota(id) {
       el('button.perigo', { onclick: (ev) => agir(ev.currentTarget, async () => {
         if (!confirm('Desfazer a rota? O que ainda não foi entregue volta para a fila.')) return;
         await api(`/api/rotas/${id}`, { metodo: 'DELETE' }); recado('Rota desfeita.'); E.rota = null; telaRotas();
-      }) }, 'Desfazer rota')),
+      }) }, 'Desfazer rota'))),
     r.trajeto_fonte === 'ruas' ? null : el('p.aviso', 'O serviço de trajeto por ruas não respondeu: a linha está reta e a distância é uma estimativa. "Menor caminho" tenta de novo.'),
     semPonto ? el('p.aviso', `${plural(semPonto, 'parada está', 'paradas estão')} sem ponto no mapa e ${semPonto === 1 ? 'ficou' : 'ficaram'} no fim da rota. Marque o ponto em Locais e use "Menor caminho".`) : null,
     el('div.entre', { style: 'border:1px solid var(--linha);border-radius:var(--raio);padding:10px 14px' },

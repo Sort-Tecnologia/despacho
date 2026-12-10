@@ -123,7 +123,7 @@ function desenhar() {
     !fim ? cartaoParada(rota.paradas[proxima], proxima, 'vez') : null,
     depois.length ? el('div.entre', { style: 'margin-top:10px' },
       el('p.rotulo', `Depois · ${[plural(depois.length, 'parada', 'paradas'), feitas === 0 && rota.km ? `${String(rota.km).replace('.', ',')} km` : null, feitas === 0 && rota.minutos ? `${tempoTexto(rota.minutos * 60)} dirigindo` : null].filter(Boolean).join(' · ')}`),
-      leva && leva.ate > 1 ? el('a.pequeno', { href: leva.url, target: '_blank', rel: 'noopener' }, `Ver as próximas ${leva.ate} no mapa`) : null) : null,
+      leva && leva.ate > 1 ? el('a.pequeno', { href: leva.url, target: '_blank', rel: 'noopener' }, `Abrir esta e as próximas ${leva.ate - 1} no mapa`) : null) : null,
     depois.map(([p, i]) => cartaoParada(p, i, 'depois')),
     gavetaFeitas,
     fim ? concluidas.map(([p, i]) => cartaoParada(p, i, 'feita')) : null,
@@ -436,7 +436,7 @@ function abrirFolha(lista, parada) {
       el('div.entre', { style: 'margin-bottom:4px' }, el('h2', varias ? parada.nome : lista[0].nome), el('button.liso', { onclick: fecharFolha }, 'Fechar')),
       varias ? nomes : el('p.suave.pequeno', { style: 'margin-bottom:14px' }, [parada.nome, lista[0].complemento].filter(Boolean).join(' · ')),
       el('div.opcoes', { style: 'margin-bottom:14px' }, botoes),
-      blocoEntregue, dica, blocoMudou, el('div.campo', obs), confirmar));
+      blocoEntregue, dica, blocoMudou, el('div.campo', obs), el('div.folha-rodape', confirmar)));
   escolher('entregue');
 }
 

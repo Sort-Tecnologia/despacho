@@ -707,7 +707,8 @@ export async function criarRota(q, operacaoId, d) {
   const numero = Math.max(0, ...nomes.map((r) => Number(/^Rota (\d+)$/.exec(r.nome)?.[1] ?? 0))) + 1;
   const avulsa = lerPartida(d.partida) ?? null;
   const rota = await q.um('INSERT INTO rotas (operacao_id, nome, dia, entregador_id, saida_min, partida_nome, partida_lat, partida_lng) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
-    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id || null, lerSaida(d.saida_min), avulsa?.nome ?? null, avulsa?.lat ?? null, avulsa?.lng ?? null]);
+    [operacaoId, String(d.nome ?? '').trim().slice(0, 80) || `Rota ${numero}`, d.dia, d.entregador_id === 'equipe' ? null : d.entregador_id || null, lerSaida(d.saida_min), avulsa?.nome ?? null, avulsa?.lat ?? null, avulsa?.lng ?? null]);
+  if (d.entregador_id === 'equipe') await q('UPDATE rotas SET equipe = true WHERE id = $1', [rota.id]);
   const pegas = await q(
     `UPDATE entregas e SET estado = 'em_rota', rota_id = $1
       WHERE e.operacao_id = $2 AND e.estado = 'pendente' AND e.local_id = ANY($3::bigint[])
@@ -750,7 +751,7 @@ export async function criarRotasAutomaticas(q, operacaoId, d) {
 
 export async function listarRotas(q, operacaoId) {
   const rotas = await q(
-    `SELECT r.id, r.nome, r.dia, r.estado, r.entregador_id, g.nome AS entregador, r.metros, r.segundos, r.iniciada_em, r.posicao_em, r.saida_min,
+    `SELECT r.id, r.nome, r.dia, r.estado, r.entregador_id, r.equipe, CASE WHEN r.equipe THEN 'Toda a equipe' ELSE g.nome END AS entregador, r.metros, r.segundos, r.iniciada_em, r.posicao_em, r.saida_min,
             (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
             count(e.id) AS entregas,
             count(e.id) FILTER (WHERE e.estado = 'entregue') AS entregues,
@@ -782,7 +783,7 @@ export async function mapaRotas(q, operacaoId) {
   const trajetos = await q('SELECT id AS rota_id, trajeto FROM rotas WHERE operacao_id = $1 AND trajeto IS NOT NULL', [operacaoId]);
   // onde está cada entregador com rota em andamento
   const posicoes = await q(
-    `SELECT r.id AS rota_id, r.posicao_lat AS lat, r.posicao_lng AS lng, r.posicao_em AS em, g.nome AS entregador
+    `SELECT r.id AS rota_id, r.posicao_lat AS lat, r.posicao_lng AS lng, r.posicao_em AS em, CASE WHEN r.equipe THEN 'Equipe' ELSE g.nome END AS entregador
        FROM rotas r LEFT JOIN entregadores g ON g.id = r.entregador_id
       WHERE r.operacao_id = $1 AND r.estado = 'liberada' AND r.posicao_lat IS NOT NULL`, [operacaoId]);
   const partidas = await q('SELECT id AS rota_id, partida_nome AS nome, partida_lat AS lat, partida_lng AS lng FROM rotas WHERE operacao_id = $1 AND partida_lat IS NOT NULL', [operacaoId]);
@@ -791,7 +792,7 @@ export async function mapaRotas(q, operacaoId) {
 
 export async function detalheRota(q, rotaId) {
   const rota = await q.um(
-    `SELECT r.id, r.nome, r.dia, r.estado, r.operacao_id, r.entregador_id, g.nome AS entregador, o.nome AS operacao,
+    `SELECT r.id, r.nome, r.dia, r.estado, r.operacao_id, r.entregador_id, r.equipe, CASE WHEN r.equipe THEN 'Toda a equipe' ELSE g.nome END AS entregador, o.nome AS operacao,
             r.trajeto, r.metros, r.segundos, r.trajeto_fonte, r.pernas, r.iniciada_em, r.saida_min,
             r.posicao_lat, r.posicao_lng, r.posicao_precisao, r.posicao_em
        FROM rotas r JOIN operacoes o ON o.id = r.operacao_id LEFT JOIN entregadores g ON g.id = r.entregador_id WHERE r.id = $1`, [rotaId]);
@@ -870,8 +871,10 @@ export async function editarRota(q, rotaId, d) {
     if (emAndamento) await reordenarRestantes(q, rotaId); else await ordenar(q, rotaId);
   }
   if (d.entregador_id !== undefined) {
-    exigir(!d.entregador_id || await q.um('SELECT 1 FROM entregadores WHERE id = $1 AND ativo', [d.entregador_id]), 'Entregador não encontrado.', 404);
-    await q('UPDATE rotas SET entregador_id = $1 WHERE id = $2', [d.entregador_id || null, rotaId]);
+    // 'equipe': a rota não é de ninguém em particular; aparece no aplicativo de todos os entregadores
+    const equipe = d.entregador_id === 'equipe';
+    exigir(equipe || !d.entregador_id || await q.um('SELECT 1 FROM entregadores WHERE id = $1 AND ativo', [d.entregador_id]), 'Entregador não encontrado.', 404);
+    await q('UPDATE rotas SET entregador_id = $1, equipe = $2 WHERE id = $3', [equipe ? null : d.entregador_id || null, equipe, rotaId]);
   }
   if (d.nome) await q('UPDATE rotas SET nome = $1 WHERE id = $2', [String(d.nome).trim().slice(0, 80), rotaId]);
   if (d.dia) { exigir(/^\d{4}-\d{2}-\d{2}$/.test(d.dia), 'Dia inválido.'); await q('UPDATE rotas SET dia = $1 WHERE id = $2', [d.dia, rotaId]); }
@@ -1041,7 +1044,7 @@ export async function distribuirEntregadores(q, operacaoId) {
   const entregadores = await q('SELECT id, nome FROM entregadores WHERE ativo ORDER BY id');
   exigir(entregadores.length, 'Cadastre pelo menos um entregador.', 409);
   const rotas = await q(
-    `SELECT r.id, r.nome, r.dia, r.entregador_id, coalesce(r.segundos, 0) AS segundos,
+    `SELECT r.id, r.nome, r.dia, r.entregador_id, r.equipe, coalesce(r.segundos, 0) AS segundos,
             (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
             (SELECT count(*) FROM entregas e WHERE e.rota_id = r.id AND e.estado = 'em_rota') AS faltam
        FROM rotas r WHERE r.operacao_id = $1 AND r.estado <> 'concluida' ORDER BY r.id`, [operacaoId]);
@@ -1049,7 +1052,7 @@ export async function distribuirEntregadores(q, operacaoId) {
   const carga = new Map(); // "dia|entregador" → segundos de trabalho
   const chave = (dia, id) => `${dia}|${id}`;
   for (const r of rotas) if (r.entregador_id) carga.set(chave(r.dia, r.entregador_id), (carga.get(chave(r.dia, r.entregador_id)) ?? 0) + peso(r));
-  const livres = rotas.filter((r) => !r.entregador_id).sort((a, b) => peso(b) - peso(a));
+  const livres = rotas.filter((r) => !r.entregador_id && !r.equipe).sort((a, b) => peso(b) - peso(a));
   exigir(livres.length, 'Todas as rotas já têm entregador.', 409);
   const atribuidas = [];
   for (const r of livres) {
@@ -1068,7 +1071,7 @@ export async function rotasDoEntregador(q, entregadorId) {
             (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
             count(e.id) AS entregas, count(e.id) FILTER (WHERE e.estado = 'em_rota') AS faltam
        FROM rotas r JOIN operacoes o ON o.id = r.operacao_id LEFT JOIN entregas e ON e.rota_id = r.id
-      WHERE r.entregador_id = $1 AND (r.estado = 'liberada' OR (r.estado = 'concluida' AND r.dia >= current_date - 2))
+      WHERE (r.entregador_id = $1 OR r.equipe) AND (r.estado = 'liberada' OR (r.estado = 'concluida' AND r.dia >= current_date - 2))
       GROUP BY r.id, o.nome ORDER BY (r.estado = 'liberada') DESC, r.dia, r.id`, [entregadorId]);
 }
 
@@ -1092,7 +1095,7 @@ export async function desempenho(q, operacaoId) {
       WHERE e.operacao_id = $1 AND v.tipo = 'desfecho' AND v.detalhe->>'desfecho' <> 'entregue'
       GROUP BY 1 ORDER BY 2 DESC`, [operacaoId]);
   const rotas = await q(
-    `SELECT r.id, r.nome, r.dia, r.estado, g.nome AS entregador, r.segundos, r.iniciada_em,
+    `SELECT r.id, r.nome, r.dia, r.estado, CASE WHEN r.equipe THEN 'Toda a equipe' ELSE g.nome END AS entregador, r.segundos, r.iniciada_em,
             (SELECT count(*) FROM paradas p WHERE p.rota_id = r.id) AS paradas,
             x.primeiro, x.ultimo, x.registros, x.entregues
        FROM rotas r

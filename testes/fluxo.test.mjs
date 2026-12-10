@@ -570,6 +570,33 @@ test('mudou de endereço: a entrega segue sozinha para o lugar novo (parada da r
   assert.equal((await chamar(`/api/rotas/${rota1.id}`, { metodo: 'PATCH', cookie, corpo: { estado: 'liberada' } })).dados.estado, 'liberada');
 });
 
+test('rota da equipe: aparece no aplicativo de todos e cada entrega conta para quem registrou', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Equipe' } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento;local\nAna Equipe;9801/PB;Local Equipe\nBia Equipe;9802/PB;Local Equipe' } });
+  const local = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados.find((l) => l.nome === 'Local Equipe');
+  const [joao, lia] = await Promise.all(['Joao Equipe', 'Lia Equipe'].map(async (nome) => (await chamar('/api/entregadores', { metodo: 'POST', cookie, corpo: { nome } })).dados));
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-14', local_ids: [local.id], entregador_id: 'equipe', incluir_a_confirmar: true } })).dados;
+  let r = (await chamar(`/api/rotas/${rota.id}`, { cookie })).dados;
+  assert.deepEqual([r.equipe, r.entregador], [true, 'Toda a equipe']);
+  // distribuir não mexe nela
+  assert.equal((await chamar(`/api/operacoes/${op.id}/rotas/distribuir`, { metodo: 'POST', cookie })).status, 409);
+  await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { estado: 'liberada' } });
+  const app = async (g) => (await chamar(`/api/entregadores/${g.id}/link`, { metodo: 'POST', cookie, corpo: {} })).dados.link.split('/m/')[1];
+  const [cj, cl] = [await app(joao), await app(lia)];
+  for (const c of [cj, cl]) assert.ok((await chamar(`/api/m/${c}`)).dados.rotas.some((x) => x.id === rota.id), 'aparece para todos');
+  const ids = (await chamar(`/api/e/g.${cj}.${rota.id}`)).dados.paradas[0].entregas.map((e) => e.id);
+  await chamar(`/api/e/g.${cj}.${rota.id}/entregas/${ids[0]}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
+  await chamar(`/api/e/g.${cl}.${rota.id}/entregas/${ids[1]}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
+  const des = (await chamar(`/api/operacoes/${op.id}/desempenho`, { cookie })).dados;
+  assert.deepEqual(des.entregadores.map((x) => [x.nome, Number(x.entregues)]).sort(), [['Joao Equipe', 1], ['Lia Equipe', 1]]);
+  // de volta a um entregador só: some do aplicativo do outro
+  await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { entregador_id: joao.id } });
+  r = (await chamar(`/api/rotas/${rota.id}`, { cookie })).dados;
+  assert.deepEqual([r.equipe, r.entregador], [false, 'Joao Equipe']);
+  assert.equal((await chamar(`/api/e/g.${cl}.${rota.id}`)).status, 404);
+});
+
 test('aplicativo do entregador: link fixo, só as rotas dele, e o acesso cai quando deve', async () => {
   const cookie = await entrar(contas.a);
   const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Aplicativo' } })).dados;
