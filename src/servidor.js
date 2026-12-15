@@ -536,19 +536,6 @@ rota('GET', '/arquivos/:nome', 'painel', (c) => {
   arquivo(c.res, path.join(PASTA_ARQUIVOS, c.conta, c.p.nome), 'private, max-age=3600');
 });
 
-// O entregador terminou uma parada fora da ordem: o que falta é reordenado a partir de onde ele está. Isso consulta
-// o serviço de ruas, que pode demorar; por isso roda depois da resposta, e o registro dele nunca espera por isso.
-const reordenando = new Set();
-function reordenarDepois(conta, rotaId) {
-  const tarefa = comConta(conta, (q) => R.reordenarRestantes(q, rotaId))
-    .then((mudou) => { if (mudou) publicar(conta, { tipo: 'rotas' }); })
-    .catch((e) => console.error('[reordenar]', rotaId, e.message))
-    .finally(() => reordenando.delete(tarefa));
-  reordenando.add(tarefa);
-}
-/** Para os testes e para o desligamento: espera as reordenações em curso terminarem. */
-export const reordenacoesEmCurso = () => Promise.all([...reordenando]);
-
 // Quem fez o registro: pelo aplicativo, o próprio entregador (numa rota da equipe, cada um aparece com o seu nome e
 // é por esse nome que o desempenho conta); pelo link avulso da rota, o entregador da rota.
 async function quemRegistra(c) {
@@ -574,11 +561,9 @@ rota('POST', '/api/e/:codigo/entregas/:id/desfecho', 'entregador', async (c) => 
   if (mudanca) {
     c.avisar({ tipo: 'rotas' });
     if (mudanca.procurar) c.depois(() => procurarPontos(c.conta, mudanca.operacao_id));
-    if (mudanca.reordenar) c.depois(() => reordenarDepois(c.conta, mudanca.reordenar));
   }
-  const furou = !!e.local_id && await R.furouAOrdem(c.q, c.rotaId, [e.local_id]);
-  if (furou) c.depois(() => reordenarDepois(c.conta, c.rotaId));
-  return { ok: true, reordenando: furou || mudanca?.reordenar === c.rotaId, mudanca };
+  // rota fixa: entregar fora da ordem não refaz a ordem do que falta (a ordem montada na central vale até o fim)
+  return { ok: true, mudanca };
 });
 // para onde a pessoa pode ter mudado: endereços já conhecidos dela e, com ?busca=, locais pelo nome ou endereço
 rota('GET', '/api/e/:codigo/entregas/:id/destinos', 'entregador', async (c) => {
@@ -599,11 +584,9 @@ rota('POST', '/api/e/:codigo/desfechos', 'entregador', async (c) => {
   const n = r.registradas.length;
   if (n) c.avisar({ tipo: 'desfecho', rota_id: c.rotaId, desfecho: d.desfecho, autor: quem, recebido_por: String(d.recebido_por ?? '').slice(0, 120), quantas: n,
     nome: n === 1 ? r.registradas[0].nome : `${n} entregas${r.local ? ` em ${r.local}` : ''}` });
-  const furou = n > 0 && await R.furouAOrdem(c.q, c.rotaId, r.local_ids);
-  if (furou) c.depois(() => reordenarDepois(c.conta, c.rotaId));
-  return { ok: true, registradas: n, ignoradas: r.ignoradas, reordenando: furou };
+  return { ok: true, registradas: n, ignoradas: r.ignoradas };
 });
-// deixar uma parada para depois: ela vai para o fim da rota e o resto é reordenado a partir de onde ele está
+// deixar uma parada para depois: ela vai para o fim da rota; o resto segue na ordem em que estava
 rota('POST', '/api/e/:codigo/paradas/:local/adiar', 'entregador', async (c) => {
   const r = await R.adiarParada(c.q, c.rotaId, numero(c.p.local));
   const quem = await quemRegistra(c);

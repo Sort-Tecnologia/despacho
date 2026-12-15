@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { URL_DONO, encerrarBanco } from '../src/banco.js';
 import { hashSenha, criarSessao } from '../src/seguranca.js';
-import { servidor, reordenacoesEmCurso } from '../src/servidor.js';
+import { servidor } from '../src/servidor.js';
 import { assinar } from '../src/aovivo.js';
 import { buscasEmCurso } from '../src/pontos.js';
 import http from 'node:http';
@@ -471,7 +471,7 @@ test('acompanhamento do dia: rota na rua hoje mostra o atraso contra o plano; de
   assert.deepEqual({ estado: rotas[hojeRota.id].estado, atraso: rotas[hojeRota.id].atraso_min, fora: rotas[hojeRota.id].fora_do_horario }, { estado: 'concluida', atraso: null, fora: 0 });
 });
 
-test('entregador sai do roteiro: deixa uma parada para depois e o que falta é reordenado de onde ele está', async () => {
+test('rota fixa: deixar para depois manda a parada para o fim e entregar fora da ordem não muda a ordem', async () => {
   const cookie = await entrar(contas.a);
   const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Fora de ordem' } })).dados;
   const nomes = ['Ponto A', 'Ponto B', 'Ponto C', 'Ponto D'];
@@ -497,19 +497,14 @@ test('entregador sai do roteiro: deixa uma parada para depois e o que falta é r
   assert.equal((await chamar(`/api/e/${codigo}/paradas/999999/adiar`, { metodo: 'POST' })).status, 404);
 
   // registro na parada da vez (B) não mexe na ordem
-  let r = (await chamar(`/api/e/${codigo}/entregas/${await entregaDe('Ponto B')}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } })).dados;
-  assert.equal(r.reordenando, false);
+  await chamar(`/api/e/${codigo}/entregas/${await entregaDe('Ponto B')}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
   assert.equal(await ordem(), 'BCDA*');
 
-  // pula o C e faz o D: a resposta não espera pela reordenação, que roda em seguida. O D feito vai para junto do
-  // que já foi feito, e o que falta parte de onde ele está (no D): C, e por último o A, que tinha sido adiado
-  r = (await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [await entregaDe('Ponto D')], desfecho: 'entregue', recebido_por: 'Portaria' } })).dados;
-  assert.equal(r.reordenando, true);
-  await reordenacoesEmCurso();
-  assert.equal(await ordem(), 'BDCA*');
-  assert.ok(avisos.some((x) => x.tipo === 'rotas'), 'o painel é avisado da ordem nova');
+  // pula o C e faz o D: a ordem continua a da central (rota fixa); o C segue sendo a parada da vez
+  await chamar(`/api/e/${codigo}/desfechos`, { metodo: 'POST', corpo: { entrega_ids: [await entregaDe('Ponto D')], desfecho: 'entregue', recebido_por: 'Portaria' } });
+  assert.equal(await ordem(), 'BCDA*');
 
-  // "Menor caminho" no painel, com a rota em andamento: o feito não sai do lugar e o adiado continua no fim
+  // "Menor caminho" pedido no painel, com a rota em andamento: aí sim reordena o que falta; o adiado continua no fim
   await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } });
   assert.equal(await ordem(), 'BDCA*');
 
@@ -519,7 +514,6 @@ test('entregador sai do roteiro: deixa uma parada para depois e o que falta é r
   await chamar(`/api/rotas/${rota.id}`, { metodo: 'PATCH', cookie, corpo: { otimizar: true } });
   assert.equal(await ordem(), 'BDCA*');
   await chamar(`/api/e/${codigo}/entregas/${await entregaDe('Ponto C')}/desfecho`, { metodo: 'POST', corpo: { desfecho: 'entregue', recebido_por: 'Recepção' } });
-  await reordenacoesEmCurso();
   assert.equal((await chamar(`/api/e/${codigo}/paradas/${a.id}/adiar`, { metodo: 'POST' })).status, 409);
   // a previsão da parada que sobrou continua existindo depois de tudo isso
   const fim = (await chamar(`/api/e/${codigo}`)).dados;
@@ -565,8 +559,9 @@ test('mudou de endereço: a entrega segue sozinha para o lugar novo (parada da r
   // 3. mudou para o E, fora de rota, com ponto no mapa: vira parada nova desta rota
   r = (await mudar('Medico Tres', { novo_local_id: e.id, incluir: true })).dados;
   assert.equal(r.mudanca.destino, 'nova_parada');
-  await reordenacoesEmCurso();
   assert.ok((await vista()).paradas.some((p) => p.local_id === e.id && p.entregas.some((x) => x.nome === 'Medico Tres' && x.estado === 'em_rota')));
+  // encaixada entre as que faltam (o E fica a leste do C, então entra depois dele), sem mexer na ordem das outras
+  assert.deepEqual((await vista()).paradas.map((p) => p.local_id), [a.id, b.id, c.id, e.id]);
 
   // 4. deixar para outra rota, num endereço escrito na hora: fica na fila, já com o local novo
   r = (await mudar('Medico Quatro', { novo_local: 'Rua Nova, 123', incluir: false })).dados;

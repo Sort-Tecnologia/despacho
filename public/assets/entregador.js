@@ -165,7 +165,7 @@ function cartaoParada(p, i, modo) {
       vez && !p.adiada && rota.paradas.some((x) => x !== p && !x.adiada && paradaAberta(x)) ? el('button', { onclick: (ev) => agir(ev.currentTarget, async () => {
         if (!confirm(`Deixar "${p.nome}" para o fim da rota?`)) return;
         await api(`/api/e/${codigo}/paradas/${p.local_id}/adiar`, { metodo: 'POST' });
-        recado('Parada deixada para depois. A ordem foi refeita.');
+        recado('Parada deixada para depois: foi para o fim da rota.');
         await carregar();
         scrollTo({ top: 0 });
       }) }, 'Deixar para depois') : null),

@@ -411,7 +411,8 @@ export async function registrarDesfecho(q, entregaId, d, autor) {
  * central. A ordem de preferência:
  *   1. o lugar novo já é uma parada desta rota          a entrega passa para essa parada
  *   2. o lugar novo já é parada de outra rota aberta    a entrega passa para aquela rota
- *   3. `incluir` e o lugar novo tem ponto no mapa       vira parada nova desta rota (a ordem é refeita depois)
+ *   3. `incluir` e o lugar novo tem ponto no mapa       vira parada nova desta rota, encaixada entre as que faltam
+ *                                                       onde menos alonga o caminho (as outras não mudam de ordem)
  *   4. senão                                            fica na fila, já com o local novo, para a próxima rota
  * Chamada logo depois de `registrarDesfecho(... 'mudou_endereco')`, que deixou a entrega pendente e sem local.
  * Devolve { destino: 'parada' | 'outra_rota' | 'nova_parada' | 'fila', ... } para o aviso de quem registrou.
@@ -443,19 +444,19 @@ export async function encaminharMudanca(q, entregaId, rotaId, d, autor) {
   if (ja) {
     await q("UPDATE entregas SET estado = 'em_rota', rota_id = $1 WHERE id = $2", [ja.id, entregaId]);
     await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'concluida'", [ja.id]);
-    // parada que já tinha sido feita volta a ter o que entregar: numa rota na rua, a ordem do que falta é refeita
-    return { destino: ja.id === rotaId ? 'parada' : 'outra_rota', rota_id: ja.id, rota_nome: ja.nome, local: local.nome, reordenar: !ja.aberta && ja.estado !== 'montando' ? ja.id : null };
+    // parada que já tinha sido feita volta a ter o que entregar: fica onde estava na ordem (rota fixa)
+    return { destino: ja.id === rotaId ? 'parada' : 'outra_rota', rota_id: ja.id, rota_nome: ja.nome, local: local.nome };
   }
 
-  // 3: parada nova nesta rota, no fim; a ordem boa vem da reordenação a partir de onde o entregador está
+  // 3: parada nova nesta rota, encaixada entre as que faltam onde menos alonga o caminho
   if (d.incluir && rotaId && local.lat != null) {
     const rota = await q.um('SELECT operacao_id FROM rotas WHERE id = $1', [rotaId]);
     if (rota?.operacao_id === e.operacao_id) {
-      const fim = await q.um('SELECT coalesce(max(ordem), 0) AS n FROM paradas WHERE rota_id = $1', [rotaId]);
-      await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [rotaId, localId, fim.n + 1]);
       await q("UPDATE entregas SET estado = 'em_rota', rota_id = $1 WHERE id = $2", [rotaId, entregaId]);
+      await encaixarParada(q, rotaId, localId, { soEntreAsQueFaltam: true });
       await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'concluida'", [rotaId]);
-      return { destino: 'nova_parada', rota_id: rotaId, local: local.nome, reordenar: rotaId };
+      await atualizarTrajeto(q, rotaId);
+      return { destino: 'nova_parada', rota_id: rotaId, local: local.nome };
     }
   }
   // 4: fila, já no lugar novo (endereço escrito na hora ainda sem ponto: a busca no mapa roda depois)
@@ -652,21 +653,8 @@ export async function reordenarRestantes(q, rotaId) {
 }
 
 /**
- * O entregador terminou uma parada que não era a da vez? (Havia outra em aberto antes dela na ordem.) Aí o que
- * falta precisa ser reordenado a partir de onde ele está. Com menos de duas paradas em aberto não há o que mudar.
- */
-export async function furouAOrdem(q, rotaId, localIds) {
-  const paradas = await q(
-    `SELECT p.local_id, p.ordem, (SELECT count(*) FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS carga
-       FROM paradas p WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId]);
-  const abertas = paradas.filter((p) => p.carga > 0);
-  if (abertas.length < 2) return false;
-  return localIds.some((id) => { const p = paradas.find((x) => x.local_id === id); return !!p && p.carga === 0 && abertas[0].ordem < p.ordem; });
-}
-
-/**
  * O entregador deixa uma parada para depois (chegou e estava fechado; volta mais tarde na mesma rota). Ela vai
- * para o fim e o resto é reordenado a partir de onde ele está.
+ * para o fim; as outras seguem na ordem em que estavam (rota fixa: a ordem da central não muda sozinha).
  */
 export async function adiarParada(q, rotaId, localId) {
   const p = await q.um(
@@ -678,8 +666,9 @@ export async function adiarParada(q, rotaId, localId) {
     `SELECT count(*) AS n FROM paradas p WHERE p.rota_id = $1 AND p.local_id <> $2 AND p.adiada_em IS NULL
         AND EXISTS (SELECT 1 FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota')`, [rotaId, localId]);
   exigir(outras.n > 0, 'Não há outra parada para fazer antes desta.', 409);
-  await q('UPDATE paradas SET adiada_em = now() WHERE rota_id = $1 AND local_id = $2', [rotaId, localId]);
-  await reordenarRestantes(q, rotaId);
+  await q('UPDATE paradas SET adiada_em = now(), ordem = (SELECT max(ordem) + 1 FROM paradas WHERE rota_id = $1) WHERE rota_id = $1 AND local_id = $2', [rotaId, localId]);
+  await renumerar(q, rotaId);
+  await atualizarTrajeto(q, rotaId);
   return { nome: p.nome };
 }
 
@@ -924,6 +913,35 @@ export async function removerEntrega(q, id) {
 }
 
 /**
+ * Põe o local como parada da rota (se ainda não for) na posição que menos alonga o caminho, sem mexer na ordem das
+ * outras. Com `soEntreAsQueFaltam`, não entra antes de uma parada já feita (rota na rua). Sem ponto, vai para o fim.
+ */
+async function encaixarParada(q, rotaId, localId, { soEntreAsQueFaltam = false } = {}) {
+  if (await q.um('SELECT 1 FROM paradas WHERE rota_id = $1 AND local_id = $2', [rotaId, localId])) return;
+  const la = await q(
+    `SELECT p.ordem, l.lat, l.lng,
+            EXISTS (SELECT 1 FROM entregas e WHERE e.rota_id = p.rota_id AND e.local_id = p.local_id AND e.estado = 'em_rota') AS aberta
+       FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem`, [rotaId]);
+  const novo = await q.um('SELECT lat, lng FROM locais WHERE id = $1', [localId]);
+  const partida = await partidaDaRota(q, rotaId);
+  // primeira posição permitida: depois da última parada já feita, se a rota está na rua
+  let desde = 0;
+  if (soEntreAsQueFaltam) la.forEach((p, i) => { if (!p.aberta) desde = i + 1; });
+  let posicao = la.length;
+  if (novo.lat != null) {
+    let menor = Infinity;
+    const d = (a, b) => (a?.lat != null && b?.lat != null ? distanciaKm(a, b) : 0);
+    for (let i = desde; i <= la.length; i++) {
+      const antes = i === 0 ? partida : la[i - 1], depois = la[i];
+      const acrescimo = d(antes, novo) + (depois ? d(novo, depois) - d(antes, depois) : 0);
+      if (acrescimo < menor) { menor = acrescimo; posicao = i; }
+    }
+  }
+  await q('UPDATE paradas SET ordem = ordem + 1 WHERE rota_id = $1 AND ordem > $2', [rotaId, posicao]);
+  await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [rotaId, localId, posicao + 1]);
+}
+
+/**
  * Tira uma parada da rota: vai para outra rota (`destinoId`) ou volta para a fila (sem destino). Só muda o que
  * ainda não foi entregue. Na rota de destino a parada entra na posição que menos alonga o caminho, sem mexer na
  * ordem que já estava lá. Rota que fica sem parada deixa de existir.
@@ -946,23 +964,7 @@ export async function moverParada(q, rotaId, localId, destinoId = null) {
     await renumerar(q, rotaId);
   }
   if (destinoId) {
-    if (!(await q.um('SELECT 1 FROM paradas WHERE rota_id = $1 AND local_id = $2', [destinoId, localId]))) {
-      const la = await q('SELECT l.lat, l.lng FROM paradas p JOIN locais l ON l.id = p.local_id WHERE p.rota_id = $1 ORDER BY p.ordem', [destinoId]);
-      const novo = await q.um('SELECT lat, lng FROM locais WHERE id = $1', [localId]);
-      const partida = await partidaDaRota(q, destinoId);
-      let posicao = la.length; // sem ponto, vai para o fim
-      if (novo.lat != null) {
-        let menor = Infinity;
-        const d = (a, b) => (a?.lat != null && b?.lat != null ? distanciaKm(a, b) : 0);
-        for (let i = 0; i <= la.length; i++) {
-          const antes = i === 0 ? partida : la[i - 1], depois = la[i];
-          const acrescimo = d(antes, novo) + (depois ? d(novo, depois) - d(antes, depois) : 0);
-          if (acrescimo < menor) { menor = acrescimo; posicao = i; }
-        }
-      }
-      await q('UPDATE paradas SET ordem = ordem + 1 WHERE rota_id = $1 AND ordem > $2', [destinoId, posicao]);
-      await q('INSERT INTO paradas (rota_id, local_id, ordem) VALUES ($1, $2, $3)', [destinoId, localId, posicao + 1]);
-    }
+    await encaixarParada(q, destinoId, localId);
     await q("UPDATE rotas SET estado = 'liberada' WHERE id = $1 AND estado = 'concluida'", [destinoId]);
     await atualizarTrajeto(q, destinoId);
   }
