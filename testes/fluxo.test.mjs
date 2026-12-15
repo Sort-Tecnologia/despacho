@@ -359,6 +359,19 @@ test('parada com vários destinatários: registro de uma vez, posição no compr
   assert.deepEqual([linhaDe('Otto')[col('Situação')], linhaDe('Otto')[col('Última tentativa')], linhaDe('Otto')[col('Tentativas')]], ['Endereço a confirmar', 'Ausente', '1']);
   assert.equal(linhaDe('Pedro')[col('Nome')], "'=Pedro Fórmula");
   assert.equal((await fetch(`${base}/api/operacoes/${op.id}/planilha`)).status, 401);
+
+  // baixar por situação: o menu conta cada recorte e a planilha traz só aquele recorte, com o nome no arquivo
+  const sit = Object.fromEntries((await chamar(`/api/operacoes/${op.id}/situacoes`, { cookie })).dados.map((x) => [x.id, x.total]));
+  assert.equal(sit.todas, 5);
+  assert.equal(sit.entregues + sit.faltam + sit.nao_entregues + sit.canceladas, sit.todas);
+  const so = await fetch(`${base}/api/operacoes/${op.id}/planilha?situacao=entregues`, { headers: { Cookie: cookie } });
+  assert.equal(so.headers.get('content-disposition'), 'attachment; filename="lote-teste-entregues.csv"');
+  const soLinhas = (await so.text()).slice(1).trim().split('\r\n');
+  assert.equal(soLinhas.length - 1, sit.entregues);
+  assert.ok(soLinhas.slice(1).every((l) => l.split(';')[linhas[0].indexOf('Situação')] === 'Entregue'));
+  const tent = (await (await fetch(`${base}/api/operacoes/${op.id}/planilha?situacao=tentativa`, { headers: { Cookie: cookie } })).text()).slice(1).trim().split('\r\n');
+  assert.ok(tent.slice(1).some((l) => l.includes('Otto')));
+  assert.equal((await fetch(`${base}/api/operacoes/${op.id}/planilha?situacao=xyz`, { headers: { Cookie: cookie } })).status, 400);
 });
 
 test('horário de recebimento: valida, entra na ordem das paradas e aparece na previsão', async () => {

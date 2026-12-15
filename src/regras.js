@@ -1147,9 +1147,28 @@ export async function desempenho(q, operacaoId) {
  * A operação inteira, uma linha por entrega, para a planilha de prestação de contas: situação, quem recebeu,
  * quando, quem registrou, em qual rota e a que distância do local o registro foi feito.
  */
-export async function exportar(q, operacaoId) {
+/**
+ * Recortes da planilha ("baixar por situação"). Cada um é um filtro sobre a entrega `e`; `todas` não filtra.
+ * "Faltam" é o que ainda precisa sair para a rua: pendente (na fila) ou em rota.
+ */
+export const SITUACOES = {
+  todas:        { nome: 'Todas', onde: 'true' },
+  faltam:       { nome: 'Faltam entregar', onde: "e.estado IN ('pendente', 'em_rota')" },
+  entregues:    { nome: 'Entregues', onde: "e.estado = 'entregue'" },
+  em_rota:      { nome: 'Em rota', onde: "e.estado = 'em_rota'" },
+  fila:         { nome: 'Na fila (sem rota)', onde: "e.estado = 'pendente'" },
+  sem_endereco: { nome: 'Sem endereço', onde: "e.estado = 'pendente' AND (e.local_id IS NULL OR l.lat IS NULL)" },
+  mudou:        { nome: 'Mudou de endereço', onde: "e.estado IN ('pendente', 'em_rota') AND e.desfecho = 'mudou_endereco'" },
+  tentativa:    { nome: 'Ausente ou fechado', onde: "e.estado IN ('pendente', 'em_rota') AND e.desfecho IN ('ausente', 'local_fechado')" },
+  nao_entregues:{ nome: 'Não entregues (não atende mais, recusou)', onde: "e.estado = 'falhou'" },
+  canceladas:   { nome: 'Canceladas', onde: "e.estado = 'cancelada'" },
+};
+
+export async function exportar(q, operacaoId, situacao = 'todas') {
   const op = await q.um('SELECT nome FROM operacoes WHERE id = $1', [operacaoId]);
   exigir(op, 'Operação não encontrada.', 404);
+  const recorte = SITUACOES[situacao];
+  exigir(recorte, 'Situação inválida.');
   const linhas = await q(
     `SELECT e.posicao, d.nome, d.documento, l.nome AS local, l.endereco, l.cidade, e.complemento, e.quantidade, e.descricao,
             e.estado, e.desfecho, e.local_id, en.estado AS endereco_estado, e.recebido_por, e.entregue_em, e.tentativas, e.observacao,
@@ -1162,8 +1181,15 @@ export async function exportar(q, operacaoId) {
        LEFT JOIN LATERAL (SELECT v.autor, v.em, v.detalhe, v.rota_id FROM eventos v
                            WHERE v.entrega_id = e.id AND v.tipo = 'desfecho' ORDER BY v.em DESC, v.id DESC LIMIT 1) u ON true
        LEFT JOIN rotas r ON r.id = coalesce(e.rota_id, u.rota_id)
-      WHERE e.operacao_id = $1 ORDER BY e.posicao NULLS LAST, d.nome`, [operacaoId]);
-  return { operacao: op.nome, linhas };
+      WHERE e.operacao_id = $1 AND (${recorte.onde}) ORDER BY e.posicao NULLS LAST, d.nome`, [operacaoId]);
+  return { operacao: op.nome, linhas, recorte: recorte.nome };
+}
+
+/** Quantas entregas há em cada recorte da planilha, para o menu de baixar. */
+export async function contarSituacoes(q, operacaoId) {
+  const colunas = Object.entries(SITUACOES).map(([k, v]) => `count(*) FILTER (WHERE ${v.onde}) AS ${k}`).join(', ');
+  const n = await q.um(`SELECT ${colunas} FROM entregas e LEFT JOIN locais l ON l.id = e.local_id WHERE e.operacao_id = $1`, [operacaoId]);
+  return Object.entries(SITUACOES).map(([id, v]) => ({ id, nome: v.nome, total: Number(n[id]) }));
 }
 
 // ── Acompanhamento (quem recebe) ────────────────────────────────────────────

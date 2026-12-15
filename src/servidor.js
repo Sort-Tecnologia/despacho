@@ -461,16 +461,19 @@ function situacaoTexto(e) {
   if (e.estado === 'em_rota') return 'Em rota';
   if (e.estado === 'cancelada') return 'Cancelada';
   if (e.estado === 'falhou') return R.DESFECHOS[e.desfecho] ?? 'Não entregue';
+  if (e.desfecho === 'mudou_endereco' && !e.local_id) return 'Mudou de endereço (falta o novo)';
   if (!e.local_id) return 'Sem local';
   return e.endereco_estado === 'confirmado' ? 'Pronta para sair' : 'Endereço a confirmar';
 }
+rota('GET', '/api/operacoes/:id/situacoes', 'painel', (c) => R.contarSituacoes(c.q, numero(c.p.id)));
 rota('GET', '/api/operacoes/:id/planilha', 'painel', async (c) => {
-  const { operacao, linhas } = await R.exportar(c.q, numero(c.p.id));
+  const situacao = c.url.searchParams.get('situacao') || 'todas';
+  const { operacao, linhas, recorte } = await R.exportar(c.q, numero(c.p.id), situacao);
   const csv = escreverCsv(
     ['Posição', 'Nome', 'Documento', 'Local', 'Endereço', 'Cidade', 'Complemento', 'Volumes', 'Situação', 'Recebido por', 'Entregue em', 'Tentativas', 'Última tentativa', 'Registrado por', 'Registrado em', 'Rota', 'Dia da rota', 'Distância do local (m)', 'Foto', 'Assinatura', 'Observação'],
     linhas.map((e) => [e.posicao, e.nome, e.documento, e.local, e.endereco, e.cidade, e.complemento, e.quantidade, situacaoTexto(e), e.recebido_por, quandoBR(e.entregue_em), e.tentativas,
       e.tentativas && e.estado !== 'entregue' ? R.DESFECHOS[e.desfecho] ?? '' : '', e.registrado_por, quandoBR(e.registrado_em), e.rota, diaBR(e.rota_dia), e.distancia_m, e.tem_foto ? 'sim' : '', e.tem_assinatura ? 'sim' : '', e.observacao]));
-  const nome = chave(operacao).toLowerCase().replace(/ /g, '-') || 'entregas';
+  const nome = (chave(operacao).toLowerCase().replace(/ /g, '-') || 'entregas') + (situacao === 'todas' ? '' : `-${chave(recorte).toLowerCase().replace(/ /g, '-')}`);
   c.res.writeHead(200, { ...CABECALHOS, 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${nome}.csv"` });
   c.res.end(csv);
 });

@@ -266,8 +266,25 @@ async function telaEntregas() {
     el('p.suave.pequeno', plural(lista.length, 'entrega', 'entregas')),
     lista.length ? el('div.lista', lista.map(itemEntrega)) : el('div.lista', el('div.vazio', 'Nenhuma entrega com esse filtro.'))));
 }
-/** A operação inteira numa planilha (abre no Excel): situação, quem recebeu, quando, quem registrou. */
-const botaoPlanilha = () => el('a.botao', { href: `/api/operacoes/${E.op}/planilha`, download: '' }, icone('baixar'), 'Baixar planilha');
+/**
+ * Planilha (abre no Excel): situação, quem recebeu, quando, quem registrou. O menu baixa a operação inteira ou só
+ * um recorte (faltam entregar, sem endereço, mudou de endereço...), com quantas entregas há em cada um.
+ */
+function botaoPlanilha() {
+  const menu = el('div.menu-baixar', el('p.suave.pequeno', 'Carregando…'));
+  const caixa = el('details.baixar', el('summary.botao', icone('baixar'), 'Baixar planilha'), menu);
+  caixa.addEventListener('toggle', async () => {
+    if (!caixa.open) return;
+    try {
+      const itens = await api(`/api/operacoes/${E.op}/situacoes`);
+      menu.replaceChildren(...itens.map((s) => s.total
+        ? el('a', { href: `/api/operacoes/${E.op}/planilha?situacao=${s.id}`, download: '', onclick: () => { caixa.open = false; } }, el('span', s.nome), el('b', String(s.total)))
+        : el('span.vazia', el('span', s.nome), el('b', '0'))));
+    } catch (e) { menu.replaceChildren(el('p.aviso', e.message)); }
+  });
+  return caixa;
+}
+document.addEventListener('click', (ev) => { for (const d of document.querySelectorAll('details.baixar[open]')) if (!d.contains(ev.target)) d.open = false; });
 
 function itemEntrega(e) {
   const [texto, cor] = situacao(e);
