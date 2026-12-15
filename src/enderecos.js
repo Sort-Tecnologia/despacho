@@ -19,19 +19,20 @@ function distanciaKm(a, b) {
 
 let fila = Promise.resolve(), ultima = 0;
 const guardadas = new Map(); // texto consultado → resposta (a mesma rua não é perguntada duas vezes)
-function consultar(texto) {
-  if (guardadas.has(texto)) return Promise.resolve(guardadas.get(texto));
+function consultar(texto, limite = 3) {
+  const chaveGuardada = `${limite}|${texto}`;
+  if (guardadas.has(chaveGuardada)) return Promise.resolve(guardadas.get(chaveGuardada));
   const vez = fila.then(async () => {
     const espera = ultima + intervalo() - Date.now();
     if (espera > 0) await new Promise((r) => setTimeout(r, espera));
     ultima = Date.now();
     try {
-      const r = await fetch(`${base()}/search?format=jsonv2&limit=3&countrycodes=br&addressdetails=1&accept-language=pt-BR&q=${encodeURIComponent(texto)}`,
+      const r = await fetch(`${base()}/search?format=jsonv2&limit=${limite}&countrycodes=br&addressdetails=1&accept-language=pt-BR&q=${encodeURIComponent(texto)}`,
         { headers: { 'User-Agent': 'despacho/0.1' }, signal: AbortSignal.timeout(10_000) });
       if (!r.ok) return null;
       const j = await r.json();
       const lista = Array.isArray(j) ? j : null;
-      if (lista) { if (guardadas.size > 5000) guardadas.clear(); guardadas.set(texto, lista); }
+      if (lista) { if (guardadas.size > 5000) guardadas.clear(); guardadas.set(chaveGuardada, lista); }
       return lista;
     } catch {
       return null;
@@ -90,4 +91,64 @@ export async function buscarPonto({ endereco, cidade = '', perto = null }) {
     if (naRua) return naRua;
   }
   return null;
+}
+
+/** Endereço de um CEP pelo ViaCEP: { rua, bairro, cidade, uf } ou null. Só o CEP sai daqui. */
+async function lerCep(cep) {
+  try {
+    const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j.erro ? null : { rua: j.logradouro ?? '', bairro: j.bairro ?? '', cidade: j.localidade ?? '', uf: j.uf ?? '' };
+  } catch {
+    return null;
+  }
+}
+
+/** Texto curto de um resultado do Nominatim: rua e número, bairro (o que o entregador lê). */
+function montarEndereco(a, padrao) {
+  const rua = a.road ?? a.pedestrian ?? a.footway ?? '';
+  const partes = [rua && [rua, a.house_number].filter(Boolean).join(', '), a.suburb ?? a.neighbourhood ?? a.quarter].filter(Boolean);
+  return partes.length ? partes.join(' – ') : padrao;
+}
+
+/**
+ * Opções de endereço para quem está definindo um local no painel: o que a busca achou, do mais preciso para o
+ * menos. Aceita endereço escrito ("Rua Montevidéu, 720"), nome de lugar ou CEP (com ou sem número depois:
+ * "58400-000, 720"). Resultado a mais de 60 km de `perto` (a partida) fica de fora.
+ * @returns [{ rotulo, nome, endereco, cidade, lat, lng, precisao: 'exato' | 'rua' }]
+ */
+export async function candidatos(texto, { cidade = '', perto = null } = {}) {
+  let consulta = String(texto ?? '').trim();
+  if (!buscaLigada() || consulta.length < 3) return [];
+  const cep = /^(\d{5})-?(\d{3})\b[\s,]*(.*)$/.exec(consulta);
+  let doCep = null;
+  if (cep) {
+    doCep = await lerCep(cep[1] + cep[2]);
+    if (!doCep) return [];
+    const numero = cep[3].trim();
+    consulta = [doCep.rua && [doCep.rua, numero].filter(Boolean).join(', '), doCep.bairro, doCep.cidade, doCep.uf].filter(Boolean).join(', ');
+  } else if (cidade && !consulta.toLowerCase().includes(cidade.toLowerCase())) consulta = `${consulta}, ${cidade}`;
+  const tentativas = [consulta];
+  const rua = soARua(consulta.split(',').slice(0, 2).join(','));
+  if (rua) tentativas.push([rua, doCep?.cidade || cidade].filter(Boolean).join(', '));
+  const vistos = new Set(), saida = [];
+  for (const t of tentativas) {
+    for (const r of (await consultar(t, 6)) ?? []) {
+      const p = { lat: Number(r.lat), lng: Number(r.lon) };
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
+      if (perto?.lat != null && distanciaKm(perto, p) > LONGE_KM) continue;
+      const precisao = classificar(r);
+      if (precisao === 'vago') continue;
+      const a = r.address ?? {};
+      const descricao = String(r.display_name ?? '');
+      const endereco = montarEndereco(a, descricao.split(',').slice(0, 2).join(',') || t.split(',').slice(0, 2).join(','));
+      const chaveVista = `${endereco}|${p.lat.toFixed(4)}|${p.lng.toFixed(4)}`;
+      if (vistos.has(chaveVista)) continue;
+      vistos.add(chaveVista);
+      saida.push({ rotulo: descricao.split(',').slice(0, 4).join(',') || endereco, nome: r.name || '', endereco, cidade: a.city ?? a.town ?? a.village ?? doCep?.cidade ?? cidade, ...p, precisao });
+    }
+    if (saida.some((x) => x.precisao === 'exato')) break;
+  }
+  return saida.sort((x, y) => (x.precisao === 'exato' ? 0 : 1) - (y.precisao === 'exato' ? 0 : 1)).slice(0, 6);
 }

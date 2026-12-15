@@ -1041,3 +1041,45 @@ test('usuários da conta: login próprio, papéis, desativação, isolamento ent
   assert.ok((await chamar('/api/entrar', { metodo: 'POST', corpo: { conta: contas.a, senha: 'trocada-pelo-dev' } })).cookie);
   await dono.query('UPDATE despacho.contas SET senha_hash = $1 WHERE id = $2', [hashSenha(SENHA), contaA]);
 });
+
+test('endereço fácil: busca de endereço pelo servidor, local novo já com ponto, filtros sem endereço e mudou, busca por CRM', async () => {
+  const busca = http.createServer((req, res) => {
+    const q = new URL(req.url, 'http://x').searchParams.get('q');
+    const achado = q.startsWith('Rua Montevideu, 720') ? [{ lat: '-7.2216', lon: '-35.8987', name: 'Centro Médico San Pietro', category: 'healthcare', display_name: 'Centro Médico San Pietro, 720, Rua Montevideu, Prata, Campina Grande', address: { house_number: '720', road: 'Rua Montevideu', suburb: 'Prata', city: 'Campina Grande' } },
+      { lat: '-9.9', lon: '-36.5', category: 'place', display_name: 'Longe', address: { house_number: '720' } }] : [];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(achado));
+  });
+  await new Promise((ok) => busca.listen(0, ok));
+  const antes = process.env.DESPACHO_GEOCODER;
+  process.env.DESPACHO_GEOCODER = `http://127.0.0.1:${busca.address().port}`;
+  try {
+    const cookie = await entrar(contas.a);
+    const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Endereço fácil' } })).dados;
+    await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;crm;local\nMedica Sem Nada;77001/PB;\nMedico Com Local;77002/PB;Clinica Sem Ponto' } });
+    const lista = (await chamar(`/api/operacoes/${op.id}/entregas?pendencia=sem_endereco`, { cookie })).dados;
+    assert.deepEqual(lista.map((x) => x.nome).sort(), ['Medica Sem Nada', 'Medico Com Local']);
+    assert.deepEqual((await chamar(`/api/operacoes/${op.id}/entregas?busca=77002`, { cookie })).dados.map((x) => x.nome), ['Medico Com Local']);
+
+    // a busca do servidor devolve o lugar na porta e descarta o resultado a 300 km
+    const r = (await chamar(`/api/enderecos/buscar?q=${encodeURIComponent('Rua Montevideu, 720')}&cidade=Campina%20Grande`, { cookie })).dados;
+    assert.equal(r.length, 1);
+    assert.deepEqual([r[0].precisao, r[0].endereco, r[0].nome], ['exato', 'Rua Montevideu, 720 – Prata', 'Centro Médico San Pietro']);
+
+    // escolhido na busca: o local nasce com o ponto e a entrega sai de "sem endereço"
+    const semNada = lista.find((x) => x.nome === 'Medica Sem Nada');
+    const det = (await chamar(`/api/entregas/${semNada.id}`, { metodo: 'PATCH', cookie, corpo: { novo_local: { nome: 'San Pietro', endereco: r[0].endereco, cidade: r[0].cidade, lat: r[0].lat, lng: r[0].lng, aproximado: false }, complemento: 'sala 1102' } })).dados;
+    assert.deepEqual([det.local_nome, det.local_com_ponto, det.complemento], ['San Pietro', true, 'sala 1102']);
+    assert.deepEqual((await chamar(`/api/operacoes/${op.id}/entregas?pendencia=sem_endereco`, { cookie })).dados.map((x) => x.nome), ['Medico Com Local']);
+    // o mesmo nome reaproveita o local (não duplica)
+    const outro = lista.find((x) => x.nome === 'Medico Com Local');
+    await chamar(`/api/entregas/${outro.id}`, { metodo: 'PATCH', cookie, corpo: { novo_local: { nome: 'San Pietro', endereco: 'x', lat: -7, lng: -35 } } });
+    const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados.filter((l) => l.nome === 'San Pietro');
+    assert.equal(locais.length, 1);
+    assert.equal(locais[0].lat, r[0].lat);
+    assert.equal((await chamar(`/api/operacoes/${op.id}/entregas?pendencia=mudou`, { cookie })).dados.length, 0);
+  } finally {
+    process.env.DESPACHO_GEOCODER = antes;
+    busca.close();
+  }
+});

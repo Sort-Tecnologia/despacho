@@ -324,3 +324,15 @@ details.baixar > summary::after { content: '▾'; margin-left: 6px; font-size: 1
 .menu-baixar > a:hover { background: var(--faixa); }
 .menu-baixar > span.vazia { color: var(--suave); }
 .menu-baixar > p { margin: 8px 12px; }
+
+/* busca do local na gaveta da entrega */
+.local-atual { border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 14px; background: var(--faixa); }
+.local-atual .titulo { font-weight: 700; }
+.local-atual .sub { color: var(--suave); font-size: 14px; margin: 2px 0 6px; }
+.busca-local-resultados { display: flex; flex-direction: column; gap: 6px; }
+.busca-local-resultados:empty { display: none; }
+.busca-local-titulo { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin: 6px 0 2px; }
+.escolha-local { border: 2px solid var(--marca); }
+.escolha-local .titulo { font-weight: 700; }
+.escolha-local .sub { color: var(--suave); font-size: 14px; }
+.mapa.mapa-escolha { height: 240px; margin: 10px 0 6px; }

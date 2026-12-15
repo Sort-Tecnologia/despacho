@@ -12,6 +12,7 @@ import { lerCsv, escreverCsv, chave } from './texto.js';
 import * as R from './regras.js';
 import { publicar, assinar } from './aovivo.js';
 import { procurarPontos, andamento } from './pontos.js';
+import { candidatos } from './enderecos.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
@@ -401,6 +402,11 @@ rota('POST', '/api/entregas/:id/desfecho', 'painel', async (c) => {
 });
 
 // locais
+// opções de endereço para definir um local (endereço escrito, nome de lugar ou CEP), perto da partida da conta
+rota('GET', '/api/enderecos/buscar', 'painel', async (c) => {
+  const partida = await R.partidaAtual(c.q);
+  return candidatos(String(c.url.searchParams.get('q') ?? '').slice(0, 200), { cidade: String(c.url.searchParams.get('cidade') ?? '').slice(0, 80), perto: partida });
+});
 rota('POST', '/api/locais', 'painel', async (c) => ({ id: await R.salvarLocal(c.q, null, await corpoJson(c.req)) }));
 rota('PATCH', '/api/locais/:id', 'painel', async (c) => ({ id: await R.salvarLocal(c.q, numero(c.p.id), await corpoJson(c.req)) }));
 rota('POST', '/api/locais/:id/confirmar', 'painel', async (c) => ({ confirmados: await R.confirmarLocal(c.q, numero(c.p.id), numero((await corpoJson(c.req)).operacao_id)) }));

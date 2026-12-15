@@ -153,8 +153,22 @@ try {
     await clicarTexto('#abas button', 'Entregas');
     await ate("document.querySelectorAll('.lista .item').length >= 10", 'lista de entregas de novo');
     await js(`[...document.querySelectorAll('.lista .item')].find((b) => b.textContent.includes(${JSON.stringify(semLocal.nome)})).click()`);
-    await ate("document.body.textContent.includes('Endereços favoritos')", 'atalho de favoritos na entrega sem local');
+    await ate("[...document.querySelectorAll('.gaveta .filtros button')].some((b) => b.textContent.startsWith('★'))", 'atalho de favoritos na entrega sem local');
     await foto('04b-entrega-favoritos');
+    // busca única do local: os cadastrados aparecem na hora; o endereço vem do mapa, com o pino para conferir
+    const digitar = (t) => js(`(() => { const i = document.querySelector('.gaveta input[type=search]'); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event('input')); })()`);
+    await digitar('edif');
+    await ate("document.body.textContent.includes('Já cadastrados')", 'locais cadastrados na busca');
+    await foto('04c-entrega-busca-cadastrados');
+    await digitar('Rua das Palmeiras, 80');
+    await ate("[...document.querySelectorAll('.busca-local-resultados .etiqueta')].some((x) => x.textContent === 'Na porta')", 'endereço achado no mapa');
+    await foto('04d-entrega-busca-mapa');
+    await js("[...document.querySelectorAll('.busca-local-resultados .item')].find((b) => b.textContent.includes('Na porta')).click()");
+    await ate("document.querySelector('.escolha-local .leaflet-marker-icon')", 'pino do endereço escolhido');
+    await foto('04e-entrega-escolhido');
+    await clicarExato('.gaveta button', 'Salvar');
+    await ate("document.querySelector('.local-atual .etiqueta.ok')", 'local salvo com ponto');
+    await foto('04f-entrega-salva');
   }
   await js("document.querySelector('.fundo-gaveta').click()");
 

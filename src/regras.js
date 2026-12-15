@@ -188,7 +188,13 @@ export async function listarEntregas(q, operacaoId, f = {}) {
   if (f.estado) { p.push(f.estado); onde.push(`e.estado = $${p.length}`); }
   if (f.local) { p.push(Number(f.local)); onde.push(`e.local_id = $${p.length}`); }
   if (f.busca && chave(f.busca)) { p.push(`%${chave(f.busca)}%`); onde.push(`(d.chave LIKE $${p.length} OR l.chave LIKE $${p.length})`); }
+  if (f.busca && String(f.busca).trim()) { const i = onde.findIndex((x) => x.includes('d.chave LIKE')); const bruto = `%${String(f.busca).trim().toUpperCase()}%`; p.push(bruto);
+    // também pelo CRM e pelo endereço escrito do local
+    if (i >= 0) onde[i] = onde[i].replace(/\)$/, ` OR upper(d.documento) LIKE $${p.length} OR upper(l.endereco) LIKE $${p.length})`); else onde.push(`(upper(d.documento) LIKE $${p.length} OR upper(l.endereco) LIKE $${p.length})`); }
   if (f.pendencia === 'sem_local') onde.push("e.estado = 'pendente' AND e.local_id IS NULL");
+  // sem endereço = não tem como entrar numa rota: sem local, ou local sem ponto no mapa
+  if (f.pendencia === 'sem_endereco') onde.push("e.estado = 'pendente' AND (e.local_id IS NULL OR l.lat IS NULL)");
+  if (f.pendencia === 'mudou') onde.push("e.estado IN ('pendente', 'em_rota') AND e.desfecho = 'mudou_endereco'");
   if (f.pendencia === 'a_confirmar') onde.push("e.estado = 'pendente' AND e.local_id IS NOT NULL AND en.estado IS DISTINCT FROM 'confirmado'");
   if (f.pendencia === 'pronta') onde.push("e.estado = 'pendente' AND l.lat IS NOT NULL");
   if (f.pendencia === 'sem_ponto') onde.push("e.estado = 'pendente' AND e.local_id IS NOT NULL AND l.lat IS NULL");
@@ -328,6 +334,16 @@ export async function editarEntrega(q, id, d, autor = 'painel') {
   const e = await q.um('SELECT * FROM entregas WHERE id = $1', [id]);
   exigir(e, 'Entrega não encontrada.', 404);
   let procurar = false;
+  // Escolhido na busca de endereço do painel: o local nasce (ou é achado pelo nome) já com o ponto no mapa.
+  if (d.novo_local && typeof d.novo_local === 'object') {
+    const n = d.novo_local, nome = String(n.nome || n.endereco || '').trim().slice(0, 200);
+    exigir(nome, 'Informe o endereço.');
+    const lat = Number(n.lat), lng = Number(n.lng), comPonto = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const localId = await garantirLocal(q, nome, { endereco: String(n.endereco ?? '').slice(0, 300), cidade: String(n.cidade ?? '').slice(0, 100), ...(comPonto ? { lat, lng } : {}) });
+    if (comPonto) await q('UPDATE locais SET lat = $1, lng = $2, ponto_aproximado = $3 WHERE id = $4 AND lat IS NULL', [lat, lng, !!n.aproximado, localId]);
+    await q("UPDATE locais SET endereco = $1 WHERE id = $2 AND endereco = ''", [String(n.endereco ?? ''), localId]);
+    d = { ...d, local_id: localId, local_nome: undefined };
+  }
   if (d.local_id !== undefined || d.local_nome) {
     exigir(e.estado === 'pendente', 'Só dá para trocar o local de uma entrega pendente.', 409);
     // Escrito na hora ("Rua Montevidéu, 720"): o próprio texto vira o endereço do local, para a busca achar o ponto.
@@ -558,7 +574,7 @@ function relogioDaRota(rota) {
 }
 const tempoNaParada = (entregas) => ATENDIMENTO.porParada + ATENDIMENTO.porEntrega * entregas;
 
-const partidaAtual = (q) => q.um('SELECT id, nome, lat, lng FROM locais WHERE partida AND lat IS NOT NULL LIMIT 1');
+export const partidaAtual = (q) => q.um('SELECT id, nome, lat, lng FROM locais WHERE partida AND lat IS NOT NULL LIMIT 1');
 /** De onde a rota sai: o ponto avulso dela, se tiver; senão a partida da conta. `avulsa` diz qual dos dois. */
 async function partidaDaRota(q, rotaId) {
   const r = await q.um('SELECT partida_nome, partida_lat, partida_lng FROM rotas WHERE id = $1', [rotaId]);
