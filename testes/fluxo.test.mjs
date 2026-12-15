@@ -597,6 +597,28 @@ test('rota da equipe: aparece no aplicativo de todos e cada entrega conta para q
   assert.equal((await chamar(`/api/e/g.${cl}.${rota.id}`)).status, 404);
 });
 
+test('remover da lista: a entrega some de vez, a parada vazia sai da rota e a rota vazia deixa de existir', async () => {
+  const cookie = await entrar(contas.a);
+  const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Remover' } })).dados;
+  await chamar(`/api/operacoes/${op.id}/importar`, { metodo: 'POST', cookie, corpo: { csv: 'nome;documento;local\nAna Remover;9901/PB;Local Rem 1\nBia Remover;9902/PB;Local Rem 2\nCaio Remover;9903/PB;' } });
+  await chamar(`/api/operacoes/${op.id}/locais`, { cookie });
+  const locais = (await chamar(`/api/operacoes/${op.id}/locais`, { cookie })).dados.filter((l) => l.nome.startsWith('Local Rem'));
+  const rota = (await chamar(`/api/operacoes/${op.id}/rotas`, { metodo: 'POST', cookie, corpo: { dia: '2026-12-15', local_ids: locais.map((l) => l.id), incluir_a_confirmar: true } })).dados;
+  const lista = async () => (await chamar(`/api/operacoes/${op.id}/entregas`, { cookie })).dados;
+  const por = async (nome) => (await lista()).find((e) => e.nome === nome);
+  // sem local, fora de rota
+  assert.equal((await chamar(`/api/entregas/${(await por('Caio Remover')).id}`, { metodo: 'DELETE', cookie })).status, 200);
+  assert.equal((await lista()).length, 2);
+  // numa rota: a parada sai e a rota continua com a outra
+  await chamar(`/api/entregas/${(await por('Ana Remover')).id}`, { metodo: 'DELETE', cookie });
+  assert.equal((await chamar(`/api/rotas/${rota.id}`, { cookie })).dados.paradas.length, 1);
+  // a última: a rota deixa de existir
+  await chamar(`/api/entregas/${(await por('Bia Remover')).id}`, { metodo: 'DELETE', cookie });
+  assert.equal((await chamar(`/api/rotas/${rota.id}`, { cookie })).status, 404);
+  assert.equal((await chamar(`/api/operacoes/${op.id}/resumo`, { cookie })).dados.entregas.total, 0);
+  assert.equal((await chamar('/api/entregas/999999999', { metodo: 'DELETE', cookie })).status, 404);
+});
+
 test('aplicativo do entregador: link fixo, só as rotas dele, e o acesso cai quando deve', async () => {
   const cookie = await entrar(contas.a);
   const op = (await chamar('/api/operacoes', { metodo: 'POST', cookie, corpo: { nome: 'Aplicativo' } })).dados;

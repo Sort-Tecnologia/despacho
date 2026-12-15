@@ -370,7 +370,11 @@ async function gavetaEntrega(id) {
 
     el('div.secao', el('div.linha',
       aberta ? el('button.perigo', { onclick: (ev) => confirm('Tirar esta entrega da lista?') && salvar({ estado: 'cancelada' }, ev.currentTarget, 'Entrega cancelada.') }, 'Cancelar entrega') : null,
-      !aberta ? el('button', { onclick: (ev) => salvar({ estado: 'pendente' }, ev.currentTarget, 'Entrega reaberta.') }, 'Reabrir entrega') : null))),
+      !aberta ? el('button', { onclick: (ev) => salvar({ estado: 'pendente' }, ev.currentTarget, 'Entrega reaberta.') }, 'Reabrir entrega') : null,
+      el('button.perigo', { onclick: (ev) => confirm(`Remover ${e.nome} da lista de vez?\n\nA entrega some da lista, da contagem e da planilha, com o histórico dela. Não dá para desfazer.`) && agir(ev.currentTarget, async () => {
+        await api(`/api/entregas/${id}`, { metodo: 'DELETE' });
+        fecharGaveta(); recado(`${e.nome} removido da lista.`); desenhar();
+      }) }, 'Remover da lista')))),
 
     e.eventos.length ? el('div.secao', el('h3', { style: 'margin-bottom:8px' }, 'Histórico'),
       e.eventos.map((v) => el('p.pequeno.suave', `${horaBR(v.em)} · ${textoEvento(v)}${v.autor ? ` · ${v.autor}` : ''}`))) : null));

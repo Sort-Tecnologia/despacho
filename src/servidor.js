@@ -65,7 +65,7 @@ const ACOES = {
   'POST /api/operacoes': 'Criou operação', 'POST /api/operacoes/:id/importar': 'Importou lista', 'POST /api/operacoes/:id/pontos': 'Procurou endereços no mapa',
   'POST /api/operacoes/:id/rotas': 'Montou rota manual', 'POST /api/operacoes/:id/rotas/automaticas': 'Montou rotas', 'POST /api/operacoes/:id/rotas/distribuir': 'Distribuiu entregadores',
   'POST /api/operacoes/:id/recomecar': 'Recomeçou a operação', 'POST /api/operacoes/:id/apagar': 'Apagou a operação',
-  'PATCH /api/entregas/:id': 'Editou entrega', 'POST /api/entregas/:id/desfecho': 'Registrou desfecho pelo painel', 'POST /api/entregas/:id/acompanhamento': 'Gerou link de acompanhamento',
+  'PATCH /api/entregas/:id': 'Editou entrega', 'DELETE /api/entregas/:id': 'Removeu entrega da lista', 'POST /api/entregas/:id/desfecho': 'Registrou desfecho pelo painel', 'POST /api/entregas/:id/acompanhamento': 'Gerou link de acompanhamento',
   'POST /api/locais': 'Criou local', 'PATCH /api/locais/:id': 'Editou local', 'POST /api/locais/:id/confirmar': 'Confirmou endereços do local', 'POST /api/locais/:id/unir': 'Juntou locais',
   'POST /api/entregadores': 'Cadastrou entregador', 'PATCH /api/entregadores/:id': 'Editou entregador', 'POST /api/entregadores/:id/link': 'Gerou link do entregador',
   'PATCH /api/rotas/:id': 'Alterou rota', 'DELETE /api/rotas/:id': 'Desfez rota', 'POST /api/rotas/:id/paradas/:local/mover': 'Moveu parada', 'POST /api/rotas/:id/link': 'Gerou link da rota',
@@ -384,6 +384,13 @@ rota('PATCH', '/api/entregas/:id', 'painel', async (c) => {
   if (r.procurar) c.depois(() => procurarPontos(c.conta, r.operacao_id));
   c.avisar({ tipo: 'rotas' });
   return R.detalheEntrega(c.q, numero(c.p.id));
+});
+rota('DELETE', '/api/entregas/:id', 'painel', async (c) => {
+  const r = await R.removerEntrega(c.q, numero(c.p.id));
+  await plataforma('DELETE FROM acompanhamentos WHERE conta_id = $1 AND entrega_id = $2', [c.conta, r.id]);
+  if (r.rota_removida) await plataforma('DELETE FROM links WHERE conta_id = $1 AND rota_id = $2', [c.conta, r.rota_id]);
+  c.avisar({ tipo: 'rotas' });
+  return { id: r.id, nome: r.nome };
 });
 rota('POST', '/api/entregas/:id/desfecho', 'painel', async (c) => {
   const id = numero(c.p.id), d = await corpoJson(c.req);

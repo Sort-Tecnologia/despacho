@@ -899,6 +899,31 @@ export async function editarRota(q, rotaId, d) {
 }
 
 /**
+ * Remove a entrega da lista de vez (nome que não devia estar na campanha). Diferente de cancelar: ela some da
+ * contagem, da planilha e do histórico. Se estava numa rota, a parada sai quando fica vazia e a rota se ajusta.
+ */
+export async function removerEntrega(q, id) {
+  const e = await q.um('SELECT e.id, e.rota_id, e.local_id, t.nome FROM entregas e JOIN destinatarios t ON t.id = e.destinatario_id WHERE e.id = $1', [id]);
+  exigir(e, 'Entrega não encontrada.', 404);
+  await q('DELETE FROM entregas WHERE id = $1', [id]);
+  let rotaRemovida = false;
+  if (e.rota_id) {
+    if (!(await q.um('SELECT 1 FROM entregas WHERE rota_id = $1 AND local_id IS NOT DISTINCT FROM $2 LIMIT 1', [e.rota_id, e.local_id]))) {
+      await q('DELETE FROM paradas WHERE rota_id = $1 AND local_id = $2', [e.rota_id, e.local_id]);
+      await renumerar(q, e.rota_id);
+    }
+    if ((await q.um('SELECT count(*) AS n FROM paradas WHERE rota_id = $1', [e.rota_id])).n === 0) {
+      await q('DELETE FROM rotas WHERE id = $1', [e.rota_id]);
+      rotaRemovida = true;
+    } else {
+      await atualizarTrajeto(q, e.rota_id);
+      await fecharRotaSeAcabou(q, e.rota_id);
+    }
+  }
+  return { id, nome: e.nome, rota_id: e.rota_id, rota_removida: rotaRemovida };
+}
+
+/**
  * Tira uma parada da rota: vai para outra rota (`destinoId`) ou volta para a fila (sem destino). Só muda o que
  * ainda não foi entregue. Na rota de destino a parada entra na posição que menos alonga o caminho, sem mexer na
  * ordem que já estava lá. Rota que fica sem parada deixa de existir.
